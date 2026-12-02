@@ -26,13 +26,61 @@
 
 use crate::allocator::{Allocator, Global};
 use crate::{BlockCapacityLimits, Hive, InvalidBlockCapacityLimits};
-use core::cell::UnsafeCell;
+use core::cell::RefCell;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 use core::ptr::NonNull;
 
 #[cfg(feature = "std")]
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+struct PoolStorage<T, A: Allocator> {
+    hive: Hive<T, A>,
+    // Pending slots are occupied in the hive's metadata to prevent reuse.
+    // The pool retains an owner until removal finishes.
+    pending: usize,
+}
+
+impl<T, A: Allocator + Clone> PoolStorage<T, A> {
+    fn new(hive: Hive<T, A>) -> Self {
+        Self { hive, pending: 0 }
+    }
+
+    fn len(&self) -> usize {
+        self.hive.len() - self.pending
+    }
+
+    fn begin_removal(&mut self) {
+        self.pending += 1;
+    }
+
+    unsafe fn release_slot(&mut self, ptr: NonNull<T>) {
+        self.hive.release_slot_without_drop(ptr);
+        self.pending -= 1;
+    }
+}
+
+// Keep the slot unavailable until the element's drop glue finishes, including
+// on unwind. The release callback acquires the metadata borrow or lock anew.
+unsafe fn drop_slot<T>(ptr: NonNull<T>, release: impl FnOnce()) {
+    struct Release<F: FnOnce()>(Option<F>);
+
+    impl<F: FnOnce()> Drop for Release<F> {
+        fn drop(&mut self) {
+            (self.0.take().unwrap())();
+        }
+    }
+
+    let _release = Release(Some(release));
+    ptr.as_ptr().drop_in_place();
+}
+
+#[cfg(feature = "std")]
+fn lock_storage<T, A: Allocator>(
+    storage: &Mutex<PoolStorage<T, A>>,
+) -> MutexGuard<'_, PoolStorage<T, A>> {
+    storage.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A safe single-threaded object pool backed by [`Hive`].
 ///
@@ -57,7 +105,7 @@ use std::sync::{Arc, Mutex};
 /// assert!(pool.is_empty());
 /// ```
 pub struct Pool<T, A: Allocator + Clone = Global> {
-    hive: UnsafeCell<Hive<T, A>>,
+    storage: RefCell<PoolStorage<T, A>>,
 }
 
 /// A live object stored in a [`Pool`].
@@ -65,7 +113,7 @@ pub struct Pool<T, A: Allocator + Clone = Global> {
 /// Provides `Deref`/`DerefMut` access to the underlying `T`. When the guard is
 /// dropped, the element is erased from the pool.
 ///
-/// `Pooled` is not `Send` or `Sync` because it borrows the pool mutably.
+/// `Pooled` is tied to a single-threaded pool.
 ///
 /// # Panic safety
 ///
@@ -91,11 +139,7 @@ impl<T> Pool<T, Global> {
     /// Equivalent to constructing a new pool and calling
     /// [`reserve`](Hive::reserve) on the backing hive.
     pub fn with_capacity(capacity: usize) -> Self {
-        let pool = Self::new();
-        // SAFETY: no guards exist yet, so reserving through the backing hive
-        // cannot invalidate exposed references.
-        unsafe { (&mut *pool.hive.get()).reserve(capacity) };
-        pool
+        Self::with_capacity_in(capacity, Global)
     }
 
     /// Creates an empty pool with custom block capacity limits.
@@ -110,17 +154,15 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
     /// Creates an empty pool using `allocator`.
     pub fn new_in(allocator: A) -> Self {
         Self {
-            hive: UnsafeCell::new(Hive::new_in(allocator)),
+            storage: RefCell::new(PoolStorage::new(Hive::new_in(allocator))),
         }
     }
 
     /// Creates an empty pool using `allocator` with space for at least
     /// `capacity` elements.
     pub fn with_capacity_in(capacity: usize, allocator: A) -> Self {
-        let pool = Self::new_in(allocator);
-        // SAFETY: no guards exist yet, so reserving through the backing hive
-        // cannot invalidate exposed references.
-        unsafe { (&mut *pool.hive.get()).reserve(capacity) };
+        let mut pool = Self::new_in(allocator);
+        pool.storage.get_mut().hive.reserve(capacity);
         pool
     }
 
@@ -133,7 +175,7 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
         limits: BlockCapacityLimits,
     ) -> Result<Self, InvalidBlockCapacityLimits> {
         Ok(Self {
-            hive: UnsafeCell::new(Hive::try_new_in(allocator, limits)?),
+            storage: RefCell::new(PoolStorage::new(Hive::try_new_in(allocator, limits)?)),
         })
     }
 
@@ -157,12 +199,13 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
     /// assert!(pool.is_empty());
     /// ```
     pub fn insert(&self, value: T) -> Pooled<'_, T, A> {
-        // SAFETY: `Pool` never exposes references into the whole `Hive`, only
-        // per-element guards. `Hive` insertion does not move active elements,
-        // and the returned guard owns the newly inserted slot uniquely.
-        let ptr = unsafe { (&mut *self.hive.get()).insert_mut(value) };
-        let ptr = NonNull::new(ptr).expect("Hive::insert_mut returned null");
+        let mut storage = self.storage.borrow_mut();
+        let ptr = unsafe { storage.hive.reserve_uninitialized_slot() };
+        unsafe { ptr.as_ptr().write(value) };
+        self.guard(ptr)
+    }
 
+    fn guard(&self, ptr: NonNull<T>) -> Pooled<'_, T, A> {
         Pooled {
             pool: self,
             ptr,
@@ -183,9 +226,7 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
 
     /// Inserts `T::default()`, then calls `f` on the initialized element.
     ///
-    /// If `f` panics, the default value remains in the pool and will be erased
-    /// when the pool is dropped (or when the guard is dropped, if the guard was
-    /// successfully obtained).
+    /// If `f` panics, the guard erases the element during unwinding.
     pub fn insert_with<F>(&self, f: F) -> Pooled<'_, T, A>
     where
         T: Default,
@@ -210,20 +251,14 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
     where
         I: pin_init::Init<T, E>,
     {
-        let ptr = unsafe { (&mut *self.hive.get()).insert_pin_init_mut(init)? };
+        let ptr = self.storage.borrow_mut().hive.insert_pin_init_mut(init)?;
         let ptr = NonNull::new(ptr).expect("Hive::insert_pin_init_mut returned null");
-
-        Ok(Pooled {
-            pool: self,
-            ptr,
-            _not_send_sync: PhantomData,
-        })
+        Ok(self.guard(ptr))
     }
 
     /// Returns the number of live objects in the pool.
     pub fn len(&self) -> usize {
-        // SAFETY: reading metadata does not create references to elements.
-        unsafe { (&*self.hive.get()).len() }
+        self.storage.borrow().len()
     }
 
     /// Returns `true` if the pool contains no live objects.
@@ -235,8 +270,7 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
     ///
     /// This includes both live and reserved (empty) slots.
     pub fn capacity(&self) -> usize {
-        // SAFETY: reading metadata does not create references to elements.
-        unsafe { (&*self.hive.get()).capacity() }
+        self.storage.borrow().hive.capacity()
     }
 }
 
@@ -266,10 +300,12 @@ impl<T, A: Allocator + Clone> DerefMut for Pooled<'_, T, A> {
 
 impl<T, A: Allocator + Clone> Drop for Pooled<'_, T, A> {
     fn drop(&mut self) {
-        // SAFETY: the pointer came from this pool's hive, and a `Pooled` guard
-        // erases exactly once because it is not cloneable and owns its drop.
+        self.pool.storage.borrow_mut().begin_removal();
+        // The guard owns this slot, and the pool borrow keeps it allocated.
         unsafe {
-            (&mut *self.pool.hive.get()).erase(self.ptr.as_ptr());
+            drop_slot(self.ptr, || {
+                self.pool.storage.borrow_mut().release_slot(self.ptr);
+            });
         }
     }
 }
@@ -296,7 +332,7 @@ impl<T, A: Allocator + Clone> Drop for Pooled<'_, T, A> {
 /// ```
 #[cfg(feature = "std")]
 pub struct SyncPool<T, A: Allocator + Clone = Global> {
-    hive: Arc<Mutex<Hive<T, A>>>,
+    storage: Arc<Mutex<PoolStorage<T, A>>>,
 }
 
 /// A live object stored in a [`SyncPool`].
@@ -311,7 +347,7 @@ pub struct SyncPool<T, A: Allocator + Clone = Global> {
 /// the guard is being dropped, its slot is still removed during unwinding.
 #[cfg(feature = "std")]
 pub struct SyncPooled<T, A: Allocator + Clone = Global> {
-    hive: Arc<Mutex<Hive<T, A>>>,
+    storage: Arc<Mutex<PoolStorage<T, A>>>,
     ptr: NonNull<T>,
     _owns_element: PhantomData<T>,
 }
@@ -328,9 +364,7 @@ impl<T> SyncPool<T, Global> {
     /// Creates an empty synchronized pool with space pre-allocated for at
     /// least `capacity` elements.
     pub fn with_capacity(capacity: usize) -> Self {
-        let pool = Self::new();
-        pool.hive.lock().unwrap().reserve(capacity);
-        pool
+        Self::with_capacity_in(capacity, Global)
     }
 
     /// Creates an empty synchronized pool with custom block capacity limits.
@@ -345,7 +379,7 @@ impl<T> SyncPool<T, Global> {
 impl<T, A: Allocator + Clone> Clone for SyncPool<T, A> {
     fn clone(&self) -> Self {
         Self {
-            hive: self.hive.clone(),
+            storage: self.storage.clone(),
         }
     }
 }
@@ -355,7 +389,7 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     /// Creates an empty synchronized pool using `allocator`.
     pub fn new_in(allocator: A) -> Self {
         Self {
-            hive: Arc::new(Mutex::new(Hive::new_in(allocator))),
+            storage: Arc::new(Mutex::new(PoolStorage::new(Hive::new_in(allocator)))),
         }
     }
 
@@ -363,7 +397,7 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     /// least `capacity` elements.
     pub fn with_capacity_in(capacity: usize, allocator: A) -> Self {
         let pool = Self::new_in(allocator);
-        pool.hive.lock().unwrap().reserve(capacity);
+        lock_storage(&pool.storage).hive.reserve(capacity);
         pool
     }
 
@@ -376,7 +410,9 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
         limits: BlockCapacityLimits,
     ) -> Result<Self, InvalidBlockCapacityLimits> {
         Ok(Self {
-            hive: Arc::new(Mutex::new(Hive::try_new_in(allocator, limits)?)),
+            storage: Arc::new(Mutex::new(PoolStorage::new(Hive::try_new_in(
+                allocator, limits,
+            )?))),
         })
     }
 
@@ -395,11 +431,15 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     /// assert_eq!(*guard, "hello");
     /// ```
     pub fn insert(&self, value: T) -> SyncPooled<T, A> {
-        let ptr = self.hive.lock().unwrap().insert_mut(value);
-        let ptr = NonNull::new(ptr).expect("Hive::insert_mut returned null");
+        let mut storage = lock_storage(&self.storage);
+        let ptr = unsafe { storage.hive.reserve_uninitialized_slot() };
+        unsafe { ptr.as_ptr().write(value) };
+        self.guard(ptr)
+    }
 
+    fn guard(&self, ptr: NonNull<T>) -> SyncPooled<T, A> {
         SyncPooled {
-            hive: self.hive.clone(),
+            storage: self.storage.clone(),
             ptr,
             _owns_element: PhantomData,
         }
@@ -418,8 +458,7 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
 
     /// Inserts `T::default()`, then calls `f` on the initialized element.
     ///
-    /// If `f` panics, the default value remains in the pool and will be erased
-    /// when the pool is dropped (or when the guard is dropped).
+    /// If `f` panics, the guard erases the element during unwinding.
     pub fn insert_with<F>(&self, f: F) -> SyncPooled<T, A>
     where
         T: Default,
@@ -444,19 +483,14 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     where
         I: pin_init::Init<T, E>,
     {
-        let ptr = self.hive.lock().unwrap().insert_pin_init_mut(init)?;
+        let ptr = lock_storage(&self.storage).hive.insert_pin_init_mut(init)?;
         let ptr = NonNull::new(ptr).expect("Hive::insert_pin_init_mut returned null");
-
-        Ok(SyncPooled {
-            hive: self.hive.clone(),
-            ptr,
-            _owns_element: PhantomData,
-        })
+        Ok(self.guard(ptr))
     }
 
     /// Returns the number of live objects in the pool.
     pub fn len(&self) -> usize {
-        self.hive.lock().unwrap().len()
+        lock_storage(&self.storage).len()
     }
 
     /// Returns `true` if the pool contains no live objects.
@@ -468,7 +502,7 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     ///
     /// This includes both live and reserved (empty) slots.
     pub fn capacity(&self) -> usize {
-        self.hive.lock().unwrap().capacity()
+        lock_storage(&self.storage).hive.capacity()
     }
 }
 
@@ -503,8 +537,12 @@ impl<T, A: Allocator + Clone> DerefMut for SyncPooled<T, A> {
 #[cfg(feature = "std")]
 impl<T, A: Allocator + Clone> Drop for SyncPooled<T, A> {
     fn drop(&mut self) {
+        lock_storage(&self.storage).begin_removal();
+        // The guard owns this slot and keeps the allocation alive via its Arc.
         unsafe {
-            self.hive.lock().unwrap().erase(self.ptr.as_ptr());
+            drop_slot(self.ptr, || {
+                lock_storage(&self.storage).release_slot(self.ptr);
+            });
         }
     }
 }

@@ -1031,6 +1031,16 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
     }
 
+    /// Reserves an occupied slot without an initialized value.
+    ///
+    /// # Safety
+    ///
+    /// The caller must initialize it or release it without dropping before
+    /// exposing the slot to any operation that reads or drops its contents.
+    pub(crate) unsafe fn reserve_uninitialized_slot(&mut self) -> NonNull<T> {
+        NonNull::new_unchecked(self.insert_raw_mut_with(|_| {}))
+    }
+
     unsafe fn insert_default_first(&mut self) -> *mut T
     where
         T: Default,
@@ -1500,6 +1510,19 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             index,
         };
         ptr.drop_in_place();
+    }
+
+    /// Releases a slot without running its destructor.
+    ///
+    /// # Safety
+    ///
+    /// The slot must still be occupied in this hive's metadata, and its
+    /// value must be uninitialized or already dropped.
+    pub(crate) unsafe fn release_slot_without_drop(&mut self, ptr: NonNull<T>) {
+        let (group, index) = self
+            .find_occupied_slot(ptr.as_ptr())
+            .expect("element is not live");
+        self.finish_erase(group, index);
     }
 
     unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16) {
