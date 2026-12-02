@@ -757,6 +757,20 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
     }
 
+    fn deallocate_empty_head(&mut self) {
+        debug_assert_eq!(self.len, 0);
+        if let Some(group) = self.head.take() {
+            self.tail = None;
+            self.lookup_hint.set(None);
+            self.begin = null_cursor();
+            self.end = null_cursor();
+            unsafe {
+                self.capacity -= group.as_ref().capacity as usize;
+                Group::deallocate_group(group);
+            }
+        }
+    }
+
     fn compact_to_limits(&mut self, limits: BlockCapacityLimits) {
         let mut temp = Self::new_in(self.allocator.clone());
         temp.min_block_capacity = limits.min;
@@ -1667,19 +1681,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
         if self.len == 0 {
             self.trim_capacity();
-            if let Some(group) = self.head {
-                unsafe {
-                    self.capacity = self
-                        .capacity
-                        .saturating_sub((*group.as_ptr()).capacity as usize);
-                    Group::deallocate_group(group);
-                }
-                self.head = None;
-                self.tail = None;
-                self.lookup_hint.set(None);
-                self.begin = null_cursor();
-                self.end = null_cursor();
-            }
+            self.deallocate_empty_head();
             return;
         }
 
@@ -1730,10 +1732,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         unsafe {
             while let Some(group) = self.reserved_groups {
                 let gp = group.as_ptr();
-                let next = (*gp).next;
+                self.reserved_groups = (*gp).next;
                 self.capacity = self.capacity.saturating_sub((*gp).capacity as usize);
                 Group::deallocate_group(group);
-                self.reserved_groups = next;
             }
         }
     }
@@ -1855,6 +1856,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             }
         }
 
+        if self.len == 0 {
+            self.deallocate_empty_head();
+        }
+
         unsafe {
             let source_head = source.head.unwrap();
             let source_tail = source.tail.unwrap();
@@ -1873,11 +1878,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             source.lookup_hint.set(None);
 
             if self.len == 0 {
-                if let Some(group) = self.head {
-                    let gp = group.as_ptr();
-                    self.capacity = self.capacity.saturating_sub((*gp).capacity as usize);
-                    Group::deallocate_group(group);
-                }
                 self.head = Some(source_head);
                 self.tail = Some(source_tail);
                 self.begin = source_begin;
