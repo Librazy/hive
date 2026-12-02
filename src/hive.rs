@@ -384,25 +384,33 @@ impl<T, A: Allocator> Hive<T, A> {
         }
         None
     }
-    unsafe fn cursor_from_ptr(&self, ptr: *const T) -> Option<Cursor<T, A>> {
+    unsafe fn find_occupied_slot(&self, ptr: *const T) -> Option<(NonNull<Group<T, A>>, u16)> {
         let byte_ptr = ptr as *const u8;
         let group = self.find_group_for(byte_ptr)?;
         let gp = group.as_ptr();
-        let index = (*gp).index_from_element_ptr(byte_ptr);
 
-        if index >= (*gp).capacity {
+        if Some(group) == self.tail && byte_ptr >= self.end.element {
             return None;
         }
 
-        let element = (*gp).element_ptr(index) as *const u8;
-        if element != byte_ptr || (*gp).skipfield_at(index as usize) != 0 {
+        // A previously erased pointer can still carry old provenance even
+        // when its address matches a slot in the current allocation.
+        let offset = byte_ptr.addr() - (*gp).elements_base().addr();
+        let index = (offset / (*gp).slot_size) as u16;
+        if (*gp).element_ptr(index) != ptr || (*gp).skipfield_at(index as usize) != 0 {
             return None;
         }
 
+        Some((group, index))
+    }
+
+    unsafe fn cursor_from_ptr(&self, ptr: *const T) -> Option<Cursor<T, A>> {
+        let (group, index) = self.find_occupied_slot(ptr)?;
+        let g = group.as_ref();
         Some(make_cursor(
             group,
-            element,
-            (*gp).skipfield_ptr_at(index as usize),
+            g.element_ptr(index).cast(),
+            g.skipfield_ptr_at(index as usize),
         ))
     }
 
@@ -440,16 +448,15 @@ impl<T, A: Allocator> Hive<T, A> {
     /// Returns a shared reference for a pointer previously returned by this
     /// hive.
     ///
-    /// Returns `None` if the pointer points to an erased element, is outside
-    /// any allocated group, or was never originated by this hive.
+    /// Returns `None` if the address does not identify a live slot. If the
+    /// address was reused, it identifies the current occupant.
     ///
     /// # Safety
     ///
     /// `ptr` must be either null, a valid pointer returned by this hive for an
     /// element that has not been erased, or a pointer previously returned by
-    /// this hive that has since been erased (which returns `None`). Passing an
-    /// arbitrary foreign pointer may produce a garbage `Option` and may be
-    /// undefined behavior due to pointer provenance and bounds checking limits.
+    /// this hive that has since been erased. The caller must ensure shared
+    /// access to the current occupant is permitted for the returned borrow.
     pub unsafe fn get(&self, ptr: *const T) -> Option<&T> {
         let cursor = unsafe { self.cursor_from_ptr(ptr)? };
         unsafe { Some(&*(cursor.element as *const T)) }
@@ -489,7 +496,8 @@ impl<T, A: Allocator> Hive<T, A> {
     ///
     /// # Safety
     ///
-    /// See [`get_mut`](Hive::get_mut).
+    /// See [`get_mut`](Hive::get_mut). Its exclusive access requirement
+    /// applies to every slot the returned iterator can yield.
     pub unsafe fn iter_mut_from(&mut self, ptr: *const T) -> Option<IterMut<'_, T, A>> {
         let cursor = unsafe { self.cursor_from_ptr(ptr)? };
         let remaining = unsafe { self.count_from_cursor(cursor) };
@@ -1448,28 +1456,18 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// # Panic safety
     ///
-    /// If `T::drop` panics while erasing the element, the hive may still mark
-    /// that slot as live. Do not rely on recovering and continuing to use the
-    /// hive after an element destructor panics.
+    /// If `T::drop` panics, the slot is still erased during unwinding.
     pub unsafe fn erase(&mut self, element_ptr: *const T) {
         self.erase_raw(element_ptr as *mut T);
     }
 
     unsafe fn erase_raw(&mut self, element_ptr: *mut T) {
-        if cfg!(debug_assertions) {
-            assert!(self.len > 0, "erase on empty hive");
-        }
-        let byte_ptr = element_ptr as *const u8;
-        let group = self
-            .find_group_for(byte_ptr)
-            .expect("element not in any group");
-        let gp = group.as_ptr();
-        let index = (*gp).index_from_element_ptr(byte_ptr);
-        debug_assert_eq!(
-            (*gp).skipfield_at(index as usize),
-            0,
-            "element already erased"
-        );
+        let (group, index) = self
+            .find_occupied_slot(element_ptr)
+            .expect("element is not live");
+        // The lookup may have started with a pointer derived from a shared
+        // reference. Use the group's writable pointer to run the destructor.
+        let ptr = (*group.as_ptr()).element_ptr_mut(index);
 
         // Commit erasure only after drop glue finishes, including on unwind.
         struct FinishErase<'a, T, A: Allocator + Clone> {
@@ -1487,7 +1485,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             group,
             index,
         };
-        element_ptr.drop_in_place();
+        ptr.drop_in_place();
     }
 
     unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16) {

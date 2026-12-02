@@ -3,8 +3,10 @@ use hive::allocator::{AllocError, Allocator, Global};
 use hive::{BlockCapacityLimits, Hive, Pool};
 use std::{
     alloc::Layout,
+    cell::Cell,
     panic::{catch_unwind, AssertUnwindSafe},
     ptr::NonNull,
+    rc::Rc,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -89,4 +91,30 @@ fn reshape_releases_old_allocator() {
     );
     drop(h);
     assert_eq!(Arc::strong_count(&owner), 1);
+}
+
+#[test]
+fn erase_accepts_a_pointer_from_a_shared_iterator() {
+    struct Tracked {
+        drops: Rc<Cell<usize>>,
+        count: usize,
+    }
+
+    impl Drop for Tracked {
+        fn drop(&mut self) {
+            self.count += 1;
+            self.drops.set(self.count);
+        }
+    }
+
+    let drops = Rc::new(Cell::new(0));
+    let mut hive = Hive::new();
+    hive.insert(Tracked {
+        drops: drops.clone(),
+        count: 0,
+    });
+    let ptr = std::ptr::from_ref(hive.iter().next().unwrap());
+    unsafe { hive.erase(ptr) };
+    assert!(hive.is_empty());
+    assert_eq!(drops.get(), 1);
 }
