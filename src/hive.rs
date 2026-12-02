@@ -1714,6 +1714,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             self.deallocate_reserved_outside_limits(limits);
             if self.len == 0 {
                 self.trim_capacity();
+                if !self.groups_fit_limits(limits) {
+                    self.deallocate_empty_head();
+                }
             }
             self.min_block_capacity = limits.min;
             self.max_block_capacity = limits.max;
