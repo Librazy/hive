@@ -29,15 +29,19 @@ use crate::{BlockCapacityLimits, Hive, InvalidBlockCapacityLimits};
 use core::cell::RefCell;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
+#[cfg(feature = "pin-init")]
+use core::pin::Pin;
 use core::ptr::NonNull;
 
+#[cfg(feature = "pin-init")]
+use crate::hive::pin_init_slot;
 #[cfg(feature = "std")]
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 struct PoolStorage<T, A: Allocator> {
     hive: Hive<T, A>,
     // Pending slots are occupied in the hive's metadata to prevent reuse.
-    // The pool retains an owner until removal finishes.
+    // The pool retains an owner until each initialization or removal finishes.
     pending: usize,
 }
 
@@ -48,6 +52,19 @@ impl<T, A: Allocator + Clone> PoolStorage<T, A> {
 
     fn len(&self) -> usize {
         self.hive.len() - self.pending
+    }
+
+    #[cfg(feature = "pin-init")]
+    fn reserve_slot(&mut self) -> NonNull<T> {
+        // The backing hive is private and never exposes pending values.
+        let ptr = unsafe { self.hive.reserve_uninitialized_slot() };
+        self.pending += 1;
+        ptr
+    }
+
+    #[cfg(feature = "pin-init")]
+    fn finish_insertion(&mut self) {
+        self.pending -= 1;
     }
 
     fn begin_removal(&mut self) {
@@ -238,7 +255,7 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
     }
 
     /// Pin-initializes an element in-place in the pool and returns a
-    /// [`Pooled`] guard.
+    /// pinned [`Pooled`] guard.
     ///
     /// The initializer receives a pinned, uninitialized slot through
     /// [`pin_init::PinUninit`]. The element is considered inserted only if the
@@ -246,14 +263,24 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
     /// allocation that may be retained for later reuse.
     ///
     /// Requires the `pin-init` feature.
+    ///
+    /// # Panics
+    ///
+    /// The process aborts if the initializer unwinds. Use `Err` to report a
+    /// recoverable initialization failure.
     #[cfg(feature = "pin-init")]
-    pub fn insert_pin_init<I, E>(&self, init: I) -> Result<Pooled<'_, T, A>, E>
+    pub fn insert_pin_init<I, E>(&self, init: I) -> Result<Pin<Pooled<'_, T, A>>, E>
     where
         I: pin_init::Init<T, E>,
     {
-        let ptr = self.storage.borrow_mut().hive.insert_pin_init_mut(init)?;
-        let ptr = NonNull::new(ptr).expect("Hive::insert_pin_init_mut returned null");
-        Ok(self.guard(ptr))
+        let ptr = self.storage.borrow_mut().reserve_slot();
+        if let Err(error) = unsafe { pin_init_slot(ptr, init) } {
+            unsafe { self.storage.borrow_mut().release_slot(ptr) };
+            return Err(error);
+        }
+        self.storage.borrow_mut().finish_insertion();
+        // Moving the guard leaves the pointee in place until it is dropped.
+        Ok(unsafe { Pin::new_unchecked(self.guard(ptr)) })
     }
 
     /// Returns the number of live objects in the pool.
@@ -470,7 +497,7 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     }
 
     /// Pin-initializes an element in-place in the pool and returns a
-    /// [`SyncPooled`] guard.
+    /// pinned [`SyncPooled`] guard.
     ///
     /// The initializer receives a pinned, uninitialized slot through
     /// [`pin_init::PinUninit`]. The element is considered inserted only if the
@@ -478,14 +505,24 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     /// allocation that may be retained for later reuse.
     ///
     /// Requires the `pin-init` feature.
+    ///
+    /// # Panics
+    ///
+    /// The process aborts if the initializer unwinds. Use `Err` to report a
+    /// recoverable initialization failure.
     #[cfg(feature = "pin-init")]
-    pub fn insert_pin_init<I, E>(&self, init: I) -> Result<SyncPooled<T, A>, E>
+    pub fn insert_pin_init<I, E>(&self, init: I) -> Result<Pin<SyncPooled<T, A>>, E>
     where
         I: pin_init::Init<T, E>,
     {
-        let ptr = lock_storage(&self.storage).hive.insert_pin_init_mut(init)?;
-        let ptr = NonNull::new(ptr).expect("Hive::insert_pin_init_mut returned null");
-        Ok(self.guard(ptr))
+        let ptr = lock_storage(&self.storage).reserve_slot();
+        if let Err(error) = unsafe { pin_init_slot(ptr, init) } {
+            unsafe { lock_storage(&self.storage).release_slot(ptr) };
+            return Err(error);
+        }
+        lock_storage(&self.storage).finish_insertion();
+        // Moving the guard leaves the pointee in place until it is dropped.
+        Ok(unsafe { Pin::new_unchecked(self.guard(ptr)) })
     }
 
     /// Returns the number of live objects in the pool.
