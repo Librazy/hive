@@ -1751,7 +1751,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// reserved groups are freed and capacity is left at the live-group total.
     pub fn trim_capacity_to(&mut self, retain_capacity: usize) {
         self.lookup_hint.set(None);
-        if self.capacity <= retain_capacity || self.len >= retain_capacity {
+        if self.capacity <= retain_capacity {
             return;
         }
 
