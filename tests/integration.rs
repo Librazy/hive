@@ -1054,6 +1054,20 @@ fn test_trim_capacity_to() {
 }
 
 #[test]
+fn test_reshape_empty_preallocated_hive_applies_new_limits() {
+    let limits = BlockCapacityLimits::new(3, 3);
+    let mut source = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
+    source.reserve(8);
+    source.reshape(limits).unwrap();
+    source.insert(42);
+    assert_eq!(source.capacity(), 3);
+
+    let mut destination = Hive::try_new(limits).unwrap();
+    destination.splice(&mut source).unwrap();
+    assert_eq!(destination.iter().copied().collect::<Vec<_>>(), [42]);
+}
+
+#[test]
 fn test_get_and_iter_from_pointer() {
     let mut h = Hive::new();
     let p1 = h.insert(1);
