@@ -1054,6 +1054,18 @@ fn test_trim_capacity_to() {
 }
 
 #[test]
+fn test_trim_capacity_to_at_or_below_len() {
+    for target in [0, 1] {
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
+        hive.reserve(12);
+        let ptr = hive.insert(7);
+        hive.trim_capacity_to(target);
+        assert_eq!(hive.capacity(), 3);
+        assert_eq!(unsafe { hive.get(ptr) }, Some(&7));
+    }
+}
+
+#[test]
 fn test_reshape_empty_preallocated_hive_applies_new_limits() {
     let limits = BlockCapacityLimits::new(3, 3);
     let mut source = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
