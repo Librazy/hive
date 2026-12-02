@@ -574,6 +574,16 @@ impl<T, A: Allocator + Clone> DerefMut for SyncPooled<T, A> {
 #[cfg(feature = "std")]
 impl<T, A: Allocator + Clone> Drop for SyncPooled<T, A> {
     fn drop(&mut self) {
+        if !core::mem::needs_drop::<T>() {
+            // SAFETY: The guard owns the occupied slot and T has no drop glue.
+            unsafe {
+                lock_storage(&self.storage)
+                    .hive
+                    .release_slot_without_drop(self.ptr);
+            }
+            return;
+        }
+
         lock_storage(&self.storage).begin_removal();
         // The guard owns this slot and keeps the allocation alive via its Arc.
         unsafe {

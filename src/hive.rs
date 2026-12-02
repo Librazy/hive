@@ -1448,7 +1448,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// # Safety
     ///
     /// The slot must still be occupied in this hive's metadata, and its
-    /// value must be uninitialized or already dropped.
+    /// value must be uninitialized, already dropped, or require no drop glue.
     pub(crate) unsafe fn release_slot_without_drop(&mut self, ptr: NonNull<T>) {
         let (group, index) = self
             .find_occupied_slot(ptr.as_ptr())
