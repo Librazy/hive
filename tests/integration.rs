@@ -1091,6 +1091,24 @@ fn test_get_mut_and_iter_mut_from_pointer() {
 }
 
 #[test]
+fn test_lookup_rejects_unconstructed_slots_after_group_reuse() {
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
+    let first = hive.insert(1);
+    let second = hive.insert(2);
+    hive.clear();
+    assert_eq!(hive.insert(3), first);
+    unsafe {
+        assert_eq!(hive.get(first), Some(&3));
+        assert_eq!(hive.get(second), None);
+        assert_eq!(hive.get_mut(second), None);
+        assert!(hive.iter_from(second).is_none());
+        assert!(hive.iter_mut_from(second).is_none());
+    }
+    assert_eq!(hive.insert(4), second);
+    assert_eq!(unsafe { hive.get(second) }, Some(&4));
+}
+
+#[test]
 fn test_assign_and_assign_from_iter() {
     let mut h = Hive::new();
     h.extend(0..10);
