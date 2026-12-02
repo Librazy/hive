@@ -180,3 +180,50 @@ fn group_removal_keeps_hives_valid_when_allocator_drop_panics() {
     drop(source);
     assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn pool_destructor_can_reenter_and_insert() {
+    struct Reentrant(Option<Rc<Pool<Reentrant>>>);
+
+    impl Drop for Reentrant {
+        fn drop(&mut self) {
+            if let Some(pool) = &self.0 {
+                assert!(pool.is_empty());
+                let nested = pool.insert(Reentrant(None));
+                assert_eq!(pool.len(), 1);
+                assert!(!std::ptr::eq(self, &*nested));
+            }
+        }
+    }
+
+    let pool = Rc::new(Pool::new());
+    drop(pool.insert(Reentrant(Some(pool.clone()))));
+    assert!(pool.is_empty());
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn sync_pool_destructor_can_reenter_and_unwind() {
+    use hive::SyncPool;
+
+    struct Reentrant(Option<SyncPool<Reentrant>>);
+
+    impl Drop for Reentrant {
+        fn drop(&mut self) {
+            if let Some(pool) = &self.0 {
+                assert!(pool.is_empty());
+                let nested = pool.insert(Reentrant(None));
+                assert_eq!(pool.len(), 1);
+                assert!(!std::ptr::eq(self, &*nested));
+                panic!("destructor panicked");
+            }
+        }
+    }
+
+    let pool = SyncPool::new();
+    let guard = pool.insert(Reentrant(Some(pool.clone())));
+    let panic = catch_unwind(AssertUnwindSafe(|| drop(guard))).unwrap_err();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"destructor panicked"));
+    assert!(pool.is_empty());
+    drop(pool.insert(Reentrant(None)));
+}
