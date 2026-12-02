@@ -8,7 +8,7 @@ use std::{
     ptr::NonNull,
     rc::Rc,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
 };
@@ -117,4 +117,66 @@ fn erase_accepts_a_pointer_from_a_shared_iterator() {
     unsafe { hive.erase(ptr) };
     assert!(hive.is_empty());
     assert_eq!(drops.get(), 1);
+}
+
+#[derive(Clone)]
+struct PanickingAllocator {
+    panic_on_drop: Arc<AtomicBool>,
+    blocks: Arc<AtomicUsize>,
+}
+
+unsafe impl Allocator for PanickingAllocator {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        let block = Global.allocate(layout)?;
+        self.blocks.fetch_add(1, Ordering::SeqCst);
+        Ok(block)
+    }
+
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        unsafe { Global.deallocate(ptr, layout) };
+        self.blocks.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Drop for PanickingAllocator {
+    fn drop(&mut self) {
+        if self.panic_on_drop.swap(false, Ordering::SeqCst) {
+            panic!("allocator drop");
+        }
+    }
+}
+
+#[test]
+fn group_removal_keeps_hives_valid_when_allocator_drop_panics() {
+    let allocator = PanickingAllocator {
+        panic_on_drop: Arc::new(AtomicBool::new(false)),
+        blocks: Arc::new(AtomicUsize::new(0)),
+    };
+    let limits = BlockCapacityLimits::new(3, 3);
+    let mut hive = Hive::try_new_in(allocator.clone(), limits).unwrap();
+
+    hive.reserve(9);
+    allocator.panic_on_drop.store(true, Ordering::SeqCst);
+    assert!(catch_unwind(AssertUnwindSafe(|| hive.trim_capacity())).is_err());
+    assert_eq!(hive.capacity(), 6);
+    hive.trim_capacity();
+    assert_eq!(hive.capacity(), 3);
+
+    allocator.panic_on_drop.store(true, Ordering::SeqCst);
+    assert!(catch_unwind(AssertUnwindSafe(|| hive.shrink_to_fit())).is_err());
+    assert_eq!(hive.capacity(), 0);
+    hive.reserve(3);
+
+    let mut source = Hive::try_new_in(allocator.clone(), limits).unwrap();
+    source.extend([1, 2]);
+    allocator.panic_on_drop.store(true, Ordering::SeqCst);
+    assert!(catch_unwind(AssertUnwindSafe(|| hive.splice(&mut source))).is_err());
+    assert_eq!(hive.capacity(), 0);
+    assert_eq!(source.iter().copied().collect::<Vec<_>>(), [1, 2]);
+    hive.splice(&mut source).unwrap();
+    assert_eq!(hive.iter().copied().collect::<Vec<_>>(), [1, 2]);
+
+    drop(hive);
+    drop(source);
+    assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
 }
