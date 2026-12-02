@@ -912,7 +912,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// must not unwind. The returned pointer is stable until the element is
     /// erased.
     ///
-    /// If you need panic/error-safe in-place initialization, enable the
+    /// For fallible in-place initialization of `Unpin` values, enable the
     /// `pin-init` feature and use [`insert_pin_init`](Hive::insert_pin_init) or
     /// [`insert_pin_init_mut`](Hive::insert_pin_init_mut) instead.
     ///
@@ -945,17 +945,33 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         self.insert_raw_mut_with(f)
     }
 
-    /// Pin-initializes an element in-place in a hive slot.
+    /// Initializes an `Unpin` element in-place in a hive slot.
     ///
     /// The initializer receives a pinned, uninitialized slot through
     /// [`pin_init::PinUninit`]. The element is considered inserted only if the
     /// initializer succeeds; on error, the hive remains unchanged apart from any
     /// allocation that may be retained for later reuse.
     ///
-    /// The returned pointer is stable until the element is erased.
+    /// The pointer remains stable across insertions and erasure of other
+    /// elements. Operations such as `reshape` may move the value.
+    /// Use a pool's pinned guard for values that need to remain pinned.
+    ///
+    /// ```compile_fail
+    /// use core::{convert::Infallible, marker::PhantomPinned};
+    /// use hive::Hive;
+    ///
+    /// let mut hive = Hive::new();
+    /// hive.insert_pin_init::<_, Infallible>(PhantomPinned).unwrap();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// The process aborts if the initializer unwinds. Use `Err` to report a
+    /// recoverable initialization failure.
     #[cfg(feature = "pin-init")]
     pub fn insert_pin_init<I, E>(&mut self, init: I) -> Result<*const T, E>
     where
+        T: Unpin,
         I: Init<T, E>,
     {
         self.insert_pin_init_mut(init).map(|ptr| ptr as *const T)
@@ -967,9 +983,17 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     #[cfg(feature = "pin-init")]
     pub fn insert_pin_init_mut<I, E>(&mut self, init: I) -> Result<*mut T, E>
     where
+        T: Unpin,
         I: Init<T, E>,
     {
-        unsafe { self.insert_pin_init_raw_mut(init) }
+        unsafe {
+            let ptr = self.reserve_uninitialized_slot();
+            if let Err(error) = pin_init_slot(ptr, init) {
+                self.release_slot_without_drop(ptr);
+                return Err(error);
+            }
+            Ok(ptr.as_ptr())
+        }
     }
 
     fn insert_raw(&mut self, value: T) -> *const T {
@@ -998,36 +1022,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             }
         } else {
             self.insert_first_with(f)
-        }
-    }
-
-    #[cfg(feature = "pin-init")]
-    unsafe fn insert_pin_init_raw_mut<I, E>(&mut self, init: I) -> Result<*mut T, E>
-    where
-        I: Init<T, E>,
-    {
-        if let Some(eg) = self.erasure_groups_head {
-            self.insert_pin_init_reuse_erased(init, eg)
-        } else if let Some(tail) = self.tail {
-            if !(*tail.as_ptr()).is_full() {
-                self.insert_pin_init_append_tail(init)
-            } else {
-                self.insert_pin_init_new_group(init)
-            }
-        } else {
-            self.insert_pin_init_first(init)
-        }
-    }
-
-    #[cfg(feature = "pin-init")]
-    unsafe fn pin_init_slot<I, E>(ptr: *mut T, init: I) -> Result<(), E>
-    where
-        I: Init<T, E>,
-    {
-        let slot = &mut *(ptr as *mut MaybeUninit<T>);
-        match init.__init(PinUninit::new(slot)) {
-            Ok(_) => Ok(()),
-            Err(err) => Err(err.into_inner()),
         }
     }
 
@@ -1173,20 +1167,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         ptr
     }
 
-    #[cfg(feature = "pin-init")]
-    unsafe fn insert_pin_init_first<I, E>(&mut self, init: I) -> Result<*mut T, E>
-    where
-        I: Init<T, E>,
-    {
-        let pending = self.prepare_unlinked_group(None);
-        let group = pending.as_ptr();
-        let mut guard = PendingGroupInsertion::new(self, pending, None);
-        let ptr = (*group.as_ptr()).element_ptr_mut(0);
-        Self::pin_init_slot(ptr, init)?;
-        guard.commit_first();
-        Ok(ptr)
-    }
-
     unsafe fn insert_append_tail_with<F>(&mut self, f: F) -> *mut T
     where
         F: FnOnce(&mut MaybeUninit<T>),
@@ -1203,26 +1183,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         (*gp).active_count += 1;
         self.len += 1;
         ptr
-    }
-
-    #[cfg(feature = "pin-init")]
-    unsafe fn insert_pin_init_append_tail<I, E>(&mut self, init: I) -> Result<*mut T, E>
-    where
-        I: Init<T, E>,
-    {
-        let mut end_cursor = self.end;
-        let end_group = end_cursor.group.unwrap();
-        let gp = end_group.as_ptr();
-        let elem_byte = end_cursor.element as *mut u8;
-        let ptr = elem_byte as *mut T;
-
-        Self::pin_init_slot(ptr, init)?;
-        end_cursor.element = elem_byte.add((*gp).slot_size);
-        end_cursor.skipfield = end_cursor.skipfield.add(Group::<T, A>::index_size());
-        self.end = end_cursor;
-        (*gp).active_count += 1;
-        self.len += 1;
-        Ok(ptr)
     }
 
     unsafe fn insert_reuse_erased_with<F>(
@@ -1264,45 +1224,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         ptr
     }
 
-    #[cfg(feature = "pin-init")]
-    unsafe fn insert_pin_init_reuse_erased<I, E>(
-        &mut self,
-        init: I,
-        erasure_group: NonNull<Group<T, A>>,
-    ) -> Result<*mut T, E>
-    where
-        I: Init<T, E>,
-    {
-        let gp = erasure_group.as_ptr();
-        let slot_size = (*gp).slot_size;
-        let elements_base = (*gp).elements_base();
-        let index = (*gp).free_list_head;
-        debug_assert_ne!(index, Group::<T, A>::none_index());
-        let next_free = free_list::head_next::<T, A>(erasure_group);
-        let new_elem_byte = elements_base.add(index as usize * slot_size);
-        let ptr = new_elem_byte as *mut T;
-        let new_sf = (*gp).skipfield_ptr_at(index as usize);
-
-        Self::pin_init_slot(ptr, init)?;
-
-        let begin = self.begin;
-        let update_begin = begin
-            .group
-            .is_some_and(|bg| erasure_group == bg && (new_elem_byte as *const u8) < begin.element);
-
-        if free_list::consume_head_skipblock_with_next::<T, A>(erasure_group, index, next_free) {
-            self.remove_from_erasures_list(erasure_group);
-        }
-        (*gp).active_count += 1;
-        self.len += 1;
-
-        if update_begin {
-            self.begin = make_cursor(erasure_group, new_elem_byte, new_sf);
-        }
-
-        Ok(ptr)
-    }
-
     unsafe fn insert_new_group_with<F>(&mut self, f: F) -> *mut T
     where
         F: FnOnce(&mut MaybeUninit<T>),
@@ -1321,21 +1242,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         self.end = Self::end_cursor_of(group, 1);
         self.len += 1;
         ptr
-    }
-
-    #[cfg(feature = "pin-init")]
-    unsafe fn insert_pin_init_new_group<I, E>(&mut self, init: I) -> Result<*mut T, E>
-    where
-        I: Init<T, E>,
-    {
-        let prev = self.tail;
-        let pending = self.prepare_unlinked_group(prev);
-        let group = pending.as_ptr();
-        let mut guard = PendingGroupInsertion::new(self, pending, prev);
-        let ptr = (*group.as_ptr()).element_ptr_mut(0);
-        Self::pin_init_slot(ptr, init)?;
-        guard.commit_new_group();
-        Ok(ptr)
     }
 }
 
@@ -1445,6 +1351,31 @@ impl<T, A: Allocator + Clone> Drop for PendingGroupInsertion<'_, T, A> {
             }
         }
     }
+}
+
+/// Runs an initializer for a uniquely reserved, uninitialized slot.
+///
+/// # Safety
+///
+/// The slot must be exclusively accessible and remain allocated throughout
+/// initialization. On success, the caller must uphold the pinning guarantee.
+#[cfg(feature = "pin-init")]
+pub(crate) unsafe fn pin_init_slot<T, I: Init<T, E>, E>(ptr: NonNull<T>, init: I) -> Result<(), E> {
+    struct AbortOnUnwind;
+
+    impl Drop for AbortOnUnwind {
+        fn drop(&mut self) {
+            // A second panic aborts even in no_std builds. The initializer may
+            // have pinned a value whose initialization state we cannot inspect.
+            panic!("pin initializer unwound");
+        }
+    }
+
+    let slot = &mut *ptr.as_ptr().cast::<MaybeUninit<T>>();
+    let guard = AbortOnUnwind;
+    let result = init.__init(PinUninit::new(slot));
+    core::mem::forget(guard);
+    result.map(|_| ()).map_err(|err| err.into_inner())
 }
 
 // ── Erase ──

@@ -43,7 +43,7 @@
 //! |---|---|---|
 //! | `std` | Yes | Enables `std` support (disabling gives `no_std` + `alloc`) |
 //! | `allocator_api` | No | Unlocks custom allocator support via nightly `Allocator` trait |
-//! | `pin-init` | No | Enables safe in-place pinned initialization via `pin-init` |
+//! | `pin-init` | No | Enables in-place initialization for `Unpin` values in `Hive` and pinned pool guards |
 //!
 //! # Toolchain support
 //!

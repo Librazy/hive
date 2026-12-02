@@ -65,7 +65,7 @@ See the [examples](./examples/) directory for more complete usage, including an 
 |---|---|---|
 | `std` | Yes | Enables `std` support (disabling gives `no_std` + `alloc`) |
 | `allocator_api` | No | Unlocks custom allocator support (nightly-only) |
-| `pin-init` | No | Enables safe in-place pinned initialization via `pin-init` |
+| `pin-init` | No | Enables in-place initialization for `Unpin` values in `Hive` and pinned guards in `Pool` and `SyncPool` |
 
 Default builds use the crate's stable-compatible global allocator shim. Enable
 `allocator_api` only when you need Rust's nightly `Allocator` trait and custom
