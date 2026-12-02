@@ -139,16 +139,27 @@ impl NeedPin {
 }
 
 #[cfg(feature = "pin-init")]
+impl Drop for NeedPin {
+    fn drop(&mut self) {
+        assert!(ptr::eq(self, self.address));
+    }
+}
+
+#[cfg(feature = "pin-init")]
 #[test]
 fn test_insert_pin_init() {
     let mut h = Hive::new();
-    let ptr = h.insert_pin_init(NeedPin::new(7)).unwrap();
+    let ptr = h
+        .insert_pin_init(init_from_closure(
+            |mut slot: PinUninit<'_, i32>| -> InitResult<'_, i32, Infallible> {
+                slot.get_mut().write(7);
+                unsafe { Ok(slot.init_ok()) }
+            },
+        ))
+        .unwrap();
 
     assert_eq!(h.len(), 1);
-    unsafe {
-        Pin::new_unchecked(&*ptr).verify();
-        assert_eq!((*ptr).value, 7);
-    }
+    assert_eq!(unsafe { *ptr }, 7);
 }
 
 #[cfg(feature = "pin-init")]
@@ -179,6 +190,59 @@ fn test_insert_pin_init_error_leaves_hive_unchanged() {
     assert_eq!(result, Err("failed"));
     assert_eq!(h.len(), 1);
     assert_eq!(h.iter().copied().collect::<Vec<_>>(), vec![1]);
+}
+
+#[cfg(feature = "pin-init")]
+#[test]
+fn test_insert_pin_init_error_after_writing_erased_slot() {
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(5, 5)).unwrap();
+    let slots: Vec<_> = (0..5u64).map(|value| hive.insert(value)).collect();
+    unsafe {
+        hive.erase(slots[1]);
+        hive.erase(slots[3]);
+    }
+
+    let error = hive.insert_pin_init(init_from_closure(
+        |mut slot: PinUninit<'_, u64>| -> InitResult<'_, u64, &'static str> {
+            slot.get_mut().write(0);
+            Err(slot.init_err("failed"))
+        },
+    ));
+    assert_eq!(error, Err("failed"));
+    assert_eq!(hive.iter().copied().collect::<Vec<_>>(), [0, 2, 4]);
+    assert_eq!(hive.insert(30), slots[3]);
+    assert_eq!(hive.insert(10), slots[1]);
+    assert_eq!(hive.iter().copied().collect::<Vec<_>>(), [0, 10, 2, 30, 4]);
+}
+
+#[cfg(all(feature = "pin-init", panic = "unwind", not(miri)))]
+#[test]
+fn test_pin_initializer_unwind_aborts() {
+    const CHILD: &str = "HIVE_TEST_PIN_INIT_UNWIND_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let _ = std::panic::catch_unwind(|| {
+            let mut hive = Hive::<i32>::new();
+            let _ = hive.insert_pin_init(init_from_closure(
+                |_: PinUninit<'_, i32>| -> InitResult<'_, i32, Infallible> {
+                    panic!("initializer panic");
+                },
+            ));
+        });
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .current_dir(std::env::temp_dir())
+        .env(CHILD, "1")
+        .args([
+            "--exact",
+            "test_pin_initializer_unwind_aborts",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("pin initializer unwound"));
 }
 
 #[cfg(feature = "pin-init")]
@@ -1054,6 +1118,32 @@ fn test_trim_capacity_to() {
 }
 
 #[test]
+fn test_trim_capacity_to_at_or_below_len() {
+    for target in [0, 1] {
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
+        hive.reserve(12);
+        let ptr = hive.insert(7);
+        hive.trim_capacity_to(target);
+        assert_eq!(hive.capacity(), 3);
+        assert_eq!(unsafe { hive.get(ptr) }, Some(&7));
+    }
+}
+
+#[test]
+fn test_reshape_empty_preallocated_hive_applies_new_limits() {
+    let limits = BlockCapacityLimits::new(3, 3);
+    let mut source = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
+    source.reserve(8);
+    source.reshape(limits).unwrap();
+    source.insert(42);
+    assert_eq!(source.capacity(), 3);
+
+    let mut destination = Hive::try_new(limits).unwrap();
+    destination.splice(&mut source).unwrap();
+    assert_eq!(destination.iter().copied().collect::<Vec<_>>(), [42]);
+}
+
+#[test]
 fn test_get_and_iter_from_pointer() {
     let mut h = Hive::new();
     let p1 = h.insert(1);
@@ -1088,6 +1178,24 @@ fn test_get_mut_and_iter_mut_from_pointer() {
     }
 
     assert_eq!(h.iter().copied().collect::<Vec<_>>(), vec![1, 21, 4]);
+}
+
+#[test]
+fn test_lookup_rejects_unconstructed_slots_after_group_reuse() {
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
+    let first = hive.insert(1);
+    let second = hive.insert(2);
+    hive.clear();
+    assert_eq!(hive.insert(3), first);
+    unsafe {
+        assert_eq!(hive.get(first), Some(&3));
+        assert_eq!(hive.get(second), None);
+        assert_eq!(hive.get_mut(second), None);
+        assert!(hive.iter_from(second).is_none());
+        assert!(hive.iter_mut_from(second).is_none());
+    }
+    assert_eq!(hive.insert(4), second);
+    assert_eq!(unsafe { hive.get(second) }, Some(&4));
 }
 
 #[test]
@@ -1242,10 +1350,8 @@ fn test_pool_insert_pin_init() {
     let guard = pool.insert_pin_init(NeedPin::new(7)).unwrap();
 
     assert_eq!(pool.len(), 1);
-    unsafe {
-        Pin::new_unchecked(&*guard).verify();
-        assert_eq!((*(&*guard as *const NeedPin)).value, 7);
-    }
+    guard.as_ref().verify();
+    assert_eq!(guard.value, 7);
 }
 
 #[cfg(feature = "pin-init")]
@@ -1255,7 +1361,11 @@ fn test_pool_insert_pin_init_error_leaves_pool_unchanged() {
     let _first = pool.insert(1);
 
     let result = pool.insert_pin_init(init_from_closure(
-        |this: PinUninit<'_, i32>| -> InitResult<'_, i32, &'static str> {
+        |mut this: PinUninit<'_, i32>| -> InitResult<'_, i32, &'static str> {
+            assert_eq!(pool.len(), 1);
+            let nested = pool.insert(2);
+            assert!(!std::ptr::eq(this.get_mut().as_ptr(), &*nested));
+            assert_eq!(pool.len(), 2);
             Err(this.init_err("failed"))
         },
     ));
@@ -1459,10 +1569,8 @@ fn test_sync_pool_insert_pin_init() {
     let guard = pool.insert_pin_init(NeedPin::new(7)).unwrap();
 
     assert_eq!(pool.len(), 1);
-    unsafe {
-        Pin::new_unchecked(&*guard).verify();
-        assert_eq!((*(&*guard as *const NeedPin)).value, 7);
-    }
+    guard.as_ref().verify();
+    assert_eq!(guard.value, 7);
 }
 
 #[cfg(feature = "pin-init")]
@@ -1473,7 +1581,11 @@ fn test_sync_pool_insert_pin_init_error_leaves_pool_unchanged() {
     let _first = pool.insert(1);
 
     let result = pool.insert_pin_init(init_from_closure(
-        |this: PinUninit<'_, i32>| -> InitResult<'_, i32, &'static str> {
+        |mut this: PinUninit<'_, i32>| -> InitResult<'_, i32, &'static str> {
+            assert_eq!(pool.len(), 1);
+            let nested = pool.insert(2);
+            assert!(!std::ptr::eq(this.get_mut().as_ptr(), &*nested));
+            assert_eq!(pool.len(), 2);
             Err(this.init_err("failed"))
         },
     ));
