@@ -1464,12 +1464,13 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         (*gp).active_count = new_active;
 
         if new_active > 0 {
-            if free_list::mark_erased::<T, A>(group, index) {
-                self.add_to_erasures_list(group);
-            }
             let begin = self.begin;
             if Some(group) == begin.group && byte_ptr == begin.element {
+                // Advance before merging this slot into any following erased run.
                 self.begin = begin.advance_forward();
+            }
+            if free_list::mark_erased::<T, A>(group, index) {
+                self.add_to_erasures_list(group);
             }
         } else {
             let begin = self.begin;
