@@ -1404,10 +1404,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// [`core::mem::forget`] any outstanding `&T` or `&mut T` references to the
     /// element before calling `erase`.
     ///
-    /// # Panics (debug)
+    /// # Panics
     ///
-    /// In debug builds, panics if the hive is empty, the pointer does not
-    /// belong to any group, or the element is already erased.
+    /// In both debug and release builds, the slot lookup panics if it cannot
+    /// find an occupied slot for `element_ptr`.
     ///
     /// # Panic safety
     ///
