@@ -194,6 +194,32 @@ fn test_insert_pin_init_error_leaves_hive_unchanged() {
 
 #[cfg(feature = "pin-init")]
 #[test]
+fn test_insert_pin_init_error_preserves_first_live_slot() {
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
+    let first = hive.insert(1);
+    let second = hive.insert(2);
+    hive.insert(3);
+    unsafe {
+        hive.erase(first);
+        hive.erase(second);
+    }
+
+    let result = hive.insert_pin_init(init_from_closure(
+        |slot: PinUninit<'_, i32>| -> InitResult<'_, i32, &'static str> {
+            Err(slot.init_err("failed"))
+        },
+    ));
+
+    assert_eq!(result, Err("failed"));
+    assert_eq!(hive.len(), 1);
+    assert_eq!(hive.iter().copied().collect::<Vec<_>>(), [3]);
+    assert_eq!(hive.insert(4), first);
+    assert_eq!(hive.insert(5), second);
+    assert_eq!(hive.iter().copied().collect::<Vec<_>>(), [4, 5, 3]);
+}
+
+#[cfg(feature = "pin-init")]
+#[test]
 fn test_insert_pin_init_error_after_writing_erased_slot() {
     let mut hive = Hive::try_new(BlockCapacityLimits::new(5, 5)).unwrap();
     let slots: Vec<_> = (0..5u64).map(|value| hive.insert(value)).collect();
