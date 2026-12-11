@@ -8,9 +8,74 @@ fn filled(n: i32) -> Hive<i32> {
     hive
 }
 
+#[test]
+fn traversal_resumes_after_break_and_respects_both_ends() {
+    use std::ops::ControlFlow;
+
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
+    hive.extend(0..21u8);
+    hive.retain(|&value| !matches!(value, 0 | 6 | 7 | 16 | 17 | 19));
+
+    let mut iter = hive.iter();
+    assert_eq!(iter.next(), Some(&1));
+    assert_eq!(iter.next_back(), Some(&20));
+    let mut visited = Vec::new();
+    assert_eq!(
+        iter.try_for_each(|&value| {
+            visited.push(value);
+            if value == 5 {
+                ControlFlow::Break(value)
+            } else {
+                ControlFlow::Continue(())
+            }
+        }),
+        ControlFlow::Break(5)
+    );
+    assert_eq!(visited, [2, 3, 4, 5]);
+    assert_eq!(iter.len(), 9);
+    assert_eq!(iter.next_back(), Some(&18));
+    visited.clear();
+    iter.for_each(|&value| visited.push(value));
+    assert_eq!(visited, [8, 9, 10, 11, 12, 13, 14, 15]);
+
+    let mut refs = Vec::new();
+    let mut iter = hive.iter_mut();
+    assert_eq!(
+        iter.try_for_each(|value| {
+            let stop = *value == 8;
+            refs.push(value);
+            if stop {
+                Err(8)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(8)
+    );
+    iter.for_each(|value| refs.push(value));
+    for value in refs {
+        *value += 30;
+    }
+    let mut visited = Vec::new();
+    hive.into_iter().for_each(|value| visited.push(value));
+    assert_eq!(
+        visited,
+        [31, 32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 48, 50]
+    );
+}
+
 fn check_iterators(mut hive: Hive<i32>, expected: &[i32]) {
     assert_eq!(hive.len(), expected.len());
     assert_eq!(hive.iter().copied().collect::<Vec<_>>(), expected);
+    let mut visited = Vec::new();
+    assert_eq!(
+        hive.iter().try_for_each(|&value| {
+            visited.push(value);
+            Some(())
+        }),
+        Some(())
+    );
+    assert_eq!(visited, expected);
     assert_eq!(
         hive.iter().rev().copied().collect::<Vec<_>>(),
         expected.iter().rev().copied().collect::<Vec<_>>()

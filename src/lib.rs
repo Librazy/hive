@@ -47,9 +47,10 @@
 //!
 //! # Toolchain support
 //!
-//! Default builds work on stable Rust. The `allocator_api` feature requires a
-//! nightly Rust toolchain because it enables Rust's unstable `Allocator` trait
-//! for custom allocator support.
+//! Default builds work on stable Rust. The `allocator_api` feature requires
+//! nightly for custom allocator support. Hive automatically uses block-wise
+//! traversal for `Iterator::for_each` and `Iterator::try_for_each` when the
+//! compiler supports overriding `try_for_each`.
 //!
 //! # Object pools
 //!
@@ -60,6 +61,7 @@
 
 #![no_std]
 #![cfg_attr(feature = "allocator_api", feature(allocator_api))]
+#![cfg_attr(hive_try_trait_v2, feature(try_trait_v2))]
 
 #[cfg(feature = "std")]
 extern crate std;

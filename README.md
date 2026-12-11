@@ -6,8 +6,9 @@ A Rust port of [`plf::hive`](https://github.com/mattreecebentley/plf_hive), the 
 
 `Hive<T>` stores elements across multiple memory blocks and tracks erased slots via a skipfield. Insertions reuse erased slots, so element addresses remain stable across insertions and across erasure of other elements. Operations that explicitly compact or reshape blocks may invalidate pointers. This makes `Hive` well-suited for object pools, entity-component systems, particle systems, and workloads that need stable references with frequent insertion and erasure.
 
-Builds on stable Rust by default. Nightly Rust is only required when enabling
-the `allocator_api` feature for custom allocator support.
+Builds on stable Rust by default. Hive automatically uses block-wise traversal
+for `Iterator::for_each` and `Iterator::try_for_each` when the compiler
+supports overriding `try_for_each`.
 
 ## Getting Started
 

@@ -1,0 +1,115 @@
+use std::env;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const TRAVERSAL_PROBE: &str = r#"
+use core::ops::Try;
+
+pub struct Probe;
+
+impl Iterator for Probe {
+    type Item = ();
+
+    fn next(&mut self) -> Option<()> {
+        None
+    }
+
+    fn try_for_each<F, R>(&mut self, mut f: F) -> R
+    where
+        F: FnMut(()) -> R,
+        R: Try<Output = ()>,
+    {
+        if let Some(item) = self.next() {
+            f(item)?;
+        }
+        R::from_output(())
+    }
+}
+"#;
+
+fn probe_traversal(compiler: &mut Command, source: &Path, feature: &str) -> Option<Output> {
+    let code = format!("#![no_std]\n{feature}\n{TRAVERSAL_PROBE}");
+    fs::write(source, code).expect("failed to write traversal probe");
+    compiler.output().ok()
+}
+
+fn probe_compiler(target: &OsStr, source: &Path, out_dir: &Path) -> Command {
+    let rustc = env::var_os("RUSTC").expect("Cargo must set RUSTC");
+    let mut compiler_chain = ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .filter(|wrapper| !wrapper.is_empty())
+        .chain(std::iter::once(rustc));
+    let mut compiler = Command::new(compiler_chain.next().unwrap());
+    // Use the library's crate name so the probe has the same feature permissions.
+    compiler
+        .args(compiler_chain)
+        .args(["--crate-name", "hive", "--crate-type=lib", "--edition=2021"])
+        .arg("--target")
+        .arg(target)
+        .arg("--emit=metadata")
+        .arg("-o")
+        .arg(out_dir.join("traversal_probe.rmeta"))
+        .arg(source);
+    compiler
+}
+
+fn pass_feature_flags(compiler: &mut Command, rustflags: &str) {
+    let mut flags = rustflags.split('\x1f');
+    while let Some(flag) = flags.next() {
+        let option = if flag == "-Z" {
+            flags.next()
+        } else {
+            flag.strip_prefix("-Z")
+        };
+        if let Some(option) = option.filter(|option| {
+            matches!(
+                option.split('=').next(),
+                Some("allow-features" | "crate-attr")
+            )
+        }) {
+            compiler.args(["-Z", option]);
+        }
+    }
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP");
+    println!("cargo:rustc-check-cfg=cfg(hive_optimized_traversal)");
+    println!("cargo:rustc-check-cfg=cfg(hive_try_trait_v2)");
+
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must set OUT_DIR"));
+    let source = out_dir.join("traversal_probe.rs");
+    let target = env::var_os("TARGET").expect("Cargo must set TARGET");
+    let host = env::var_os("HOST").expect("Cargo must set HOST");
+    let rustflags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
+    let mut compiler = probe_compiler(&target, &source, &out_dir);
+    if !rustflags.is_empty() {
+        compiler.args(rustflags.split('\x1f'));
+    }
+
+    let mut ungated = probe_traversal(&mut compiler, &source, "");
+    if target != host
+        && ungated.as_ref().is_some_and(|output| {
+            !output.status.success() && String::from_utf8_lossy(&output.stderr).contains("E0463")
+        })
+    {
+        // Cargo can build core for the target before compiling the library.
+        // The standalone probe can check the same Try API using the host core.
+        compiler = probe_compiler(&host, &source, &out_dir);
+        pass_feature_flags(&mut compiler, &rustflags);
+        ungated = probe_traversal(&mut compiler, &source, "");
+    }
+
+    if !ungated.is_some_and(|output| output.status.success()) {
+        let gated = probe_traversal(&mut compiler, &source, "#![feature(try_trait_v2)]");
+        if !gated.is_some_and(|output| output.status.success()) {
+            return;
+        }
+        println!("cargo:rustc-cfg=hive_try_trait_v2");
+    }
+    println!("cargo:rustc-cfg=hive_optimized_traversal");
+}
