@@ -15,6 +15,8 @@ use crate::group::Group;
 use crate::skipfield::Cursor;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
+#[cfg(hive_optimized_traversal)]
+use core::ops::Try;
 use core::ptr::NonNull;
 
 macro_rules! iter_next {
@@ -43,6 +45,111 @@ macro_rules! iter_next_back {
         }
         Some(result)
     }};
+}
+
+// Keep the scan position local to a block. Commit it even if the callback
+// panics, so a consuming iterator still drops exactly its unvisited elements.
+#[cfg(hive_optimized_traversal)]
+struct BlockProgress<'a, T, A: Allocator> {
+    front: &'a mut Cursor<T, A>,
+    remaining: &'a mut usize,
+    last_index: usize,
+    visited: usize,
+}
+
+#[cfg(hive_optimized_traversal)]
+impl<T, A: Allocator> Drop for BlockProgress<'_, T, A> {
+    fn drop(&mut self) {
+        *self.remaining -= self.visited;
+        if *self.remaining != 0 && self.visited != 0 {
+            unsafe {
+                let group = self.front.group.unwrap().as_ref();
+                let last = Cursor {
+                    group: self.front.group,
+                    element: group.element_ptr(self.last_index as u16).cast(),
+                    skipfield: group.skipfield_ptr_at(self.last_index),
+                    _marker: PhantomData,
+                };
+                *self.front = last.advance_forward();
+            }
+        }
+    }
+}
+
+/// Visits the live slots between the iterator's inclusive front and back.
+///
+/// The cursors and remaining count must describe a valid iterator range.
+/// The callback gets each slot once and must preserve the block metadata.
+#[cfg(hive_optimized_traversal)]
+#[inline]
+unsafe fn try_visit<T, A: Allocator, R: Try<Output = ()>>(
+    front: &mut Cursor<T, A>,
+    back: Cursor<T, A>,
+    remaining: &mut usize,
+    mut visit: impl FnMut(*mut T) -> R,
+) -> R {
+    while *remaining != 0 {
+        let group = front.group.unwrap().as_ref();
+        let start = group.index_from_element_ptr(front.element) as usize;
+        let end = if front.group == back.group {
+            group.index_from_element_ptr(back.element) as usize + 1
+        } else {
+            group.capacity as usize
+        };
+        let mut progress = BlockProgress {
+            front,
+            remaining,
+            last_index: start,
+            visited: 0,
+        };
+
+        if group.free_list_head == Group::<T, A>::none_index() {
+            for index in start..end {
+                progress.last_index = index;
+                progress.visited += 1;
+                visit(group.element_ptr_mut(index as u16))?;
+            }
+        } else {
+            let mut index = start;
+            while index < end {
+                progress.last_index = index;
+                progress.visited += 1;
+                visit(group.element_ptr_mut(index as u16))?;
+                index += 1;
+                // The skipfield has a sentinel at the block's capacity.
+                index += group.skipfield_at(index) as usize;
+            }
+        }
+    }
+    R::from_output(())
+}
+
+#[cfg(hive_optimized_traversal)]
+macro_rules! impl_traversal {
+    (|$slot:ident| $item:expr) => {
+        #[inline]
+        fn for_each<F: FnMut(Self::Item)>(mut self, mut f: F) {
+            let _: Option<()> = self.try_for_each(|item| {
+                f(item);
+                Some(())
+            });
+        }
+
+        #[inline]
+        fn try_for_each<F, R>(&mut self, mut f: F) -> R
+        where
+            F: FnMut(Self::Item) -> R,
+            R: Try<Output = ()>,
+        {
+            // The iterator owns access to this range and the scan records
+            // each slot as consumed before passing it to the callback.
+            unsafe {
+                try_visit(&mut self.front, self.back, &mut self.remaining, |$slot| {
+                    f($item)
+                })
+            }
+        }
+    };
 }
 
 /// A shared iterator over the elements of a [`Hive`](crate::Hive).
@@ -90,6 +197,9 @@ impl<'a, T, A: Allocator> Iterator for Iter<'a, T, A> {
     fn count(self) -> usize {
         self.remaining
     }
+
+    #[cfg(hive_optimized_traversal)]
+    impl_traversal!(|slot| &*slot);
 }
 
 impl<'a, T, A: Allocator> DoubleEndedIterator for Iter<'a, T, A> {
@@ -149,6 +259,9 @@ impl<'a, T, A: Allocator> Iterator for IterMut<'a, T, A> {
     fn count(self) -> usize {
         self.remaining
     }
+
+    #[cfg(hive_optimized_traversal)]
+    impl_traversal!(|slot| &mut *slot);
 }
 
 impl<'a, T, A: Allocator> DoubleEndedIterator for IterMut<'a, T, A> {
@@ -222,6 +335,9 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     fn count(self) -> usize {
         self.remaining
     }
+
+    #[cfg(hive_optimized_traversal)]
+    impl_traversal!(|slot| slot.read());
 }
 
 impl<T, A: Allocator> DoubleEndedIterator for IntoIter<T, A> {

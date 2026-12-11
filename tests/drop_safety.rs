@@ -73,6 +73,38 @@ fn consuming_iterator_releases_allocator() {
         assert_eq!(Arc::strong_count(&owner), 1);
     }
 }
+
+#[test]
+fn consuming_traversal_tracks_progress_on_unwind() {
+    struct Tracked<'a>(usize, &'a [Cell<usize>]);
+
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            let count = &self.1[self.0];
+            count.set(count.get() + 1);
+        }
+    }
+
+    let drops = [const { Cell::new(0) }; 11];
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+    hive.extend((0..drops.len()).map(|index| Tracked(index, &drops)));
+    hive.retain(|value| value.0 != 6);
+
+    let mut iter = hive.into_iter();
+    assert_eq!(iter.try_for_each(|value| Err::<(), _>(value.0)), Err(0));
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let _: Result<(), ()> = iter.try_for_each(|value| {
+            assert_ne!(value.0, 7);
+            Ok(())
+        });
+    }));
+    assert!(result.is_err());
+    assert_eq!(iter.len(), 3);
+    assert_eq!(iter.next().unwrap().0, 8);
+    drop(iter);
+    assert!(drops.iter().all(|count| count.get() == 1));
+}
+
 #[test]
 fn reshape_releases_old_allocator() {
     let owner = Arc::new(());
