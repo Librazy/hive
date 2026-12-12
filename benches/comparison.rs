@@ -1,4 +1,4 @@
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
 use hive::Hive;
 #[cfg(feature = "pin-init")]
 use pin_init::{init_from_closure, InitResult, PinUninit};
@@ -318,6 +318,49 @@ fn bench_iteration(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_clear(c: &mut Criterion) {
+    struct WithDrop(u32);
+
+    impl Drop for WithDrop {
+        fn drop(&mut self) {
+            black_box(self.0);
+        }
+    }
+
+    fn input<T>(make: impl Fn(u32) -> T, fragmented: bool) -> Hive<T> {
+        let mut hive = Hive::with_capacity(MIXED_N);
+        hive.extend((0..MIXED_N as u32).map(make));
+        if fragmented {
+            let mut i = 0;
+            hive.retain(|_| {
+                i += 1;
+                i % 4 != 0
+            });
+        }
+        hive
+    }
+
+    let mut group = c.benchmark_group("hive_clear");
+    for (layout, fragmented) in [("dense", false), ("erased_25pct", true)] {
+        // Exclude construction, fragmentation and deallocation from the timing.
+        group.bench_function(BenchmarkId::new("u32", layout), |b| {
+            b.iter_batched_ref(
+                || input(|i| i, fragmented),
+                Hive::clear,
+                BatchSize::NumIterations(16),
+            );
+        });
+        group.bench_function(BenchmarkId::new("with_drop", layout), |b| {
+            b.iter_batched_ref(
+                || input(WithDrop, fragmented),
+                Hive::clear,
+                BatchSize::NumIterations(16),
+            );
+        });
+    }
+    group.finish();
+}
+
 fn bench_erase_reinsert(c: &mut Criterion) {
     let mut group = c.benchmark_group("erase_reinsert_every_10th");
     group.bench_function(BenchmarkId::new("Hive erase+insert", INSERT_PATH_N), |b| {
@@ -518,6 +561,7 @@ criterion_group! {
         bench_hive_insertion_paths,
         bench_hive_huge_insertion_paths,
         bench_iteration,
+        bench_clear,
         bench_erase_reinsert,
         bench_mixed_stable_reference,
         bench_pointer_access,
