@@ -148,22 +148,22 @@ fn consuming_traversal_tracks_progress_on_unwind() {
         }
     }
 
-    let drops = [const { Cell::new(0) }; 11];
-    let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+    let drops = [const { Cell::new(0) }; 19];
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
     hive.extend((0..drops.len()).map(|index| Tracked(index, &drops)));
-    hive.retain(|value| value.0 != 6);
+    hive.retain(|value| value.0 != 10);
 
     let mut iter = hive.into_iter();
     assert_eq!(iter.try_for_each(|value| Err::<(), _>(value.0)), Err(0));
     let result = catch_unwind(AssertUnwindSafe(|| {
         let _: Result<(), ()> = iter.try_for_each(|value| {
-            assert_ne!(value.0, 7);
+            assert_ne!(value.0, 11);
             Ok(())
         });
     }));
     assert!(result.is_err());
-    assert_eq!(iter.len(), 3);
-    assert_eq!(iter.next().unwrap().0, 8);
+    assert_eq!(iter.len(), 7);
+    assert_eq!(iter.next().unwrap().0, 12);
     drop(iter);
     assert!(drops.iter().all(|count| count.get() == 1));
 }
