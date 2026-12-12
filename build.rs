@@ -78,8 +78,14 @@ fn pass_feature_flags(compiler: &mut Command, rustflags: &str) {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP");
+    println!("cargo:rerun-if-env-changed=HIVE_DISABLE_OPTIMIZED_TRAVERSAL");
     println!("cargo:rustc-check-cfg=cfg(hive_optimized_traversal)");
     println!("cargo:rustc-check-cfg=cfg(hive_try_trait_v2)");
+
+    // Cargo applies its own -Zallow-features restriction independently of this probe.
+    if env::var_os("HIVE_DISABLE_OPTIMIZED_TRAVERSAL").as_deref() == Some(OsStr::new("1")) {
+        return;
+    }
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must set OUT_DIR"));
     let source = out_dir.join("traversal_probe.rs");

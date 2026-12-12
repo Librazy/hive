@@ -10,6 +10,10 @@ Builds on stable Rust by default. Hive automatically uses block-wise traversal
 for `Iterator::for_each` and `Iterator::try_for_each` when the compiler
 supports overriding `try_for_each`.
 
+If you restrict nightly features with Cargo's `-Zallow-features` and the
+allowlist excludes `try_trait_v2`, set `HIVE_DISABLE_OPTIMIZED_TRAVERSAL=1`
+to use the standard iterator implementations.
+
 ## Getting Started
 
 ```toml
