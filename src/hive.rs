@@ -2054,11 +2054,84 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 
 // ── Sort ──
 
-impl<T, A: Allocator + Clone> Hive<T, A> {
-    /// Sorts the elements in place using a custom comparator.
+impl<T, A: Allocator> Hive<T, A> {
+    fn sort_small(&mut self, compare: impl FnMut(&T, &T) -> core::cmp::Ordering) {
+        // Keep the guard local: until it runs, only the group's metadata may
+        // be read and the scratch vector must retain exactly len values.
+        struct SortBuffer<'a, T, A: Allocator> {
+            hive: &'a mut Hive<T, A>,
+            values: alloc::vec::Vec<T>,
+        }
+
+        impl<T, A: Allocator> Drop for SortBuffer<'_, T, A> {
+            fn drop(&mut self) {
+                // SAFETY: Slice sorting preserves all values even if comparison
+                // panics. The exclusive borrow keeps the slot layout unchanged.
+                unsafe {
+                    self.hive
+                        .transfer_sort_values::<true>(self.values.as_mut_ptr());
+                    self.values.set_len(0);
+                }
+            }
+        }
+
+        let mut values = alloc::vec::Vec::with_capacity(self.len);
+        // SAFETY: Allocate before moving anything. The transfer initializes
+        // exactly len entries and no user code runs until the guard is ready.
+        unsafe {
+            self.transfer_sort_values::<false>(values.as_mut_ptr());
+            values.set_len(self.len);
+        }
+        let mut buffer = SortBuffer { hive: self, values };
+        buffer.values.sort_by(compare);
+    }
+
+    /// Moves values in iteration order without touching holes or unused slots.
     ///
-    /// Element addresses are preserved — elements are not moved in memory,
-    /// only their values are rearranged. This is an O(n log n) operation.
+    /// # Safety
+    /// `buffer` must be disjoint storage for `self.len` values. Only the source
+    /// (the buffer when restoring, the hive otherwise) may own those values.
+    /// The caller must transfer ownership to the destination after the copy.
+    unsafe fn transfer_sort_values<const RESTORE: bool>(&mut self, mut buffer: *mut T) {
+        let transfer = |slot: *mut T, scratch: *mut T, count| {
+            if RESTORE {
+                core::ptr::copy_nonoverlapping(scratch, slot, count);
+            } else {
+                core::ptr::copy_nonoverlapping(slot, scratch, count);
+            }
+        };
+        let mut current = self.head;
+        while let Some(group) = current {
+            let g = group.as_ref();
+            let count = g.active_count as usize;
+            let dense = g.free_list_head == Group::<T, A>::none_index();
+            if dense && Group::<T, A>::SLOT_SIZE == core::mem::size_of::<T>() {
+                transfer(g.element_ptr_mut(0), buffer, count);
+            } else {
+                // Slots may be wider than T to accommodate free-list links.
+                let mut index = 0;
+                for offset in 0..count {
+                    if !dense {
+                        index += g.skipfield_at(index) as usize;
+                    }
+                    transfer(g.element_ptr_mut(index as u16), buffer.add(offset), 1);
+                    index += 1;
+                }
+            }
+            buffer = buffer.add(count);
+            current = g.next;
+        }
+    }
+}
+
+impl<T, A: Allocator + Clone> Hive<T, A> {
+    /// Stably sorts the elements using a custom comparator.
+    ///
+    /// The same slots are occupied afterward, but a pointer to a slot may
+    /// now identify a different value. Values may temporarily move to scratch
+    /// storage. During sorting, access values only through the references
+    /// passed to the comparator, which may differ from their slot addresses.
+    /// Sorting takes O(n log n) time and O(n) additional space.
     ///
     /// # Panic safety
     ///
@@ -2078,9 +2151,16 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// ```
     pub fn sort_by<F: FnMut(&T, &T) -> core::cmp::Ordering>(&mut self, mut compare: F) {
         let count = self.len;
-        if count <= 1 {
+        if count <= 1 || core::mem::size_of::<T>() == 0 {
             return;
         }
+        // When a value fits in the space of an indirect entry, sorting it
+        // directly avoids a pointer chase per comparison and a permutation.
+        if core::mem::size_of::<T>() <= core::mem::size_of::<(*mut T, usize)>() {
+            self.sort_small(compare);
+            return;
+        }
+
         let mut v: alloc::vec::Vec<(*mut T, usize)> = alloc::vec::Vec::with_capacity(count);
         unsafe {
             let mut cur = self.begin;
@@ -2108,9 +2188,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 }
 
 impl<T: Ord, A: Allocator + Clone> Hive<T, A> {
-    /// Sorts the elements in place using the natural ordering of `T`.
+    /// Stably sorts the elements using the natural ordering of `T`.
     ///
-    /// Element addresses are preserved. See [`sort_by`](Hive::sort_by).
+    /// Slot addresses are preserved. See [`sort_by`](Hive::sort_by).
     pub fn sort(&mut self) {
         self.sort_by(|a, b| a.cmp(b))
     }
