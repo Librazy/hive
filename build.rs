@@ -67,7 +67,7 @@ fn pass_feature_flags(compiler: &mut Command, rustflags: &str) {
         if let Some(option) = option.filter(|option| {
             matches!(
                 option.split('=').next(),
-                Some("allow-features" | "crate-attr")
+                Some("allow-features" | "allow_features" | "crate-attr" | "crate_attr")
             )
         }) {
             compiler.args(["-Z", option]);
@@ -94,11 +94,14 @@ fn main() {
     let mut ungated = probe_traversal(&mut compiler, &source, "");
     if target != host
         && ungated.as_ref().is_some_and(|output| {
-            !output.status.success() && String::from_utf8_lossy(&output.stderr).contains("E0463")
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            !output.status.success()
+                && (stderr.contains("E0463")
+                    || stderr.contains("error loading target specification"))
         })
     {
-        // Cargo can build core for the target before compiling the library.
-        // The standalone probe can check the same Try API using the host core.
+        // The standalone probe may lack Cargo-built core or know only the name
+        // of a custom target JSON file. Check the same Try API on the host.
         compiler = probe_compiler(&host, &source, &out_dir);
         pass_feature_flags(&mut compiler, &rustflags);
         ungated = probe_traversal(&mut compiler, &source, "");
