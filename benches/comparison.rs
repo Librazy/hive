@@ -1,5 +1,8 @@
-use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
-use hive::Hive;
+use criterion::measurement::WallTime;
+use criterion::{
+    criterion_group, criterion_main, BatchSize, BenchmarkGroup, BenchmarkId, Criterion, Throughput,
+};
+use hive::{BlockCapacityLimits, Hive};
 #[cfg(feature = "pin-init")]
 use pin_init::{init_from_closure, InitResult, PinUninit};
 use std::collections::{LinkedList, VecDeque};
@@ -426,8 +429,6 @@ fn bench_clear(c: &mut Criterion) {
 }
 
 fn bench_iterator_jumps(c: &mut Criterion) {
-    use hive::BlockCapacityLimits;
-
     const N: usize = 262_144;
     let mut group = c.benchmark_group("hive_iterator_jumps");
     for layout in ["dense", "erased_1_in_16"] {
@@ -464,6 +465,52 @@ fn bench_iterator_jumps(c: &mut Criterion) {
             b.iter(|| black_box(&h).iter().nth(black_box(1)).copied());
         });
     }
+    group.finish();
+}
+
+fn bench_for_each_type<T: Copy + Into<u64>>(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    block_capacity: u16,
+    value: impl Fn(usize) -> T,
+) {
+    let capacity = block_capacity as usize;
+    let slots = LARGE_N / capacity * capacity;
+    for (pattern, erase_every) in [
+        ("no_erasures", None),
+        ("erase_every_100th", Some(100)),
+        ("erase_every_16th", Some(16)),
+        ("erase_every_4th", Some(4)),
+    ] {
+        let mut hive =
+            Hive::try_new(BlockCapacityLimits::new(block_capacity, block_capacity)).unwrap();
+        hive.reserve(slots);
+        hive.extend((0..slots).map(&value));
+        if let Some(step) = erase_every {
+            let mut slot = 0;
+            hive.retain(|_| {
+                slot += 1;
+                slot % step != 0
+            });
+        }
+
+        group.throughput(Throughput::Elements(hive.len() as u64));
+        group.bench_function(BenchmarkId::new(std::any::type_name::<T>(), pattern), |b| {
+            b.iter(|| {
+                let mut sum = 0u64;
+                black_box(&hive)
+                    .iter()
+                    .for_each(|&value| sum += value.into());
+                black_box(sum)
+            });
+        });
+    }
+}
+
+fn bench_hive_for_each(c: &mut Criterion) {
+    let mut group = c.benchmark_group("hive_for_each_sum");
+    // Use whole blocks and keep the erasure patterns on either side of the word-scan cutoff.
+    bench_for_each_type(&mut group, 240, |i| i as u8);
+    bench_for_each_type(&mut group, 4096, |i| i as u32);
     group.finish();
 }
 
@@ -547,7 +594,6 @@ fn bench_mixed_stable_reference(c: &mut Criterion) {
 
 fn bench_group_layout(c: &mut Criterion) {
     use criterion::BatchSize;
-    use hive::BlockCapacityLimits;
 
     // Fixed limits keep group boundaries identical even if header sizes change.
     const N: usize = 65_536 + 127;
@@ -669,6 +715,7 @@ criterion_group! {
         bench_hive_huge_insertion_paths,
         bench_iteration,
         bench_clear,
+        bench_hive_for_each,
         bench_erase_reinsert,
         bench_iterator_jumps,
         bench_mixed_stable_reference,
