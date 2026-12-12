@@ -16,7 +16,7 @@ use crate::skipfield::Cursor;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::mem::needs_drop;
-#[cfg(hive_optimized_traversal)]
+#[cfg(all(hive_optimized_traversal, not(doc)))]
 use core::ops::Try;
 use core::ptr::NonNull;
 
@@ -73,7 +73,7 @@ macro_rules! impl_nth {
 
 // Keep the scan position local to a block. Commit it even if the callback
 // panics, so a consuming iterator still drops exactly its unvisited elements.
-#[cfg(hive_optimized_traversal)]
+#[cfg(all(hive_optimized_traversal, not(doc)))]
 struct BlockProgress<'a, T, A: Allocator> {
     front: &'a mut Cursor<T, A>,
     remaining: &'a mut usize,
@@ -81,7 +81,7 @@ struct BlockProgress<'a, T, A: Allocator> {
     visited: usize,
 }
 
-#[cfg(hive_optimized_traversal)]
+#[cfg(all(hive_optimized_traversal, not(doc)))]
 impl<T, A: Allocator> Drop for BlockProgress<'_, T, A> {
     fn drop(&mut self) {
         *self.remaining -= self.visited;
@@ -98,7 +98,7 @@ impl<T, A: Allocator> Drop for BlockProgress<'_, T, A> {
 ///
 /// The cursors and remaining count must describe a valid iterator range.
 /// The callback gets each slot once and must preserve the block metadata.
-#[cfg(hive_optimized_traversal)]
+#[cfg(all(hive_optimized_traversal, not(doc)))]
 #[inline]
 unsafe fn try_visit<T, A: Allocator, R: Try<Output = ()>>(
     front: &mut Cursor<T, A>,
@@ -142,7 +142,7 @@ unsafe fn try_visit<T, A: Allocator, R: Try<Output = ()>>(
     R::from_output(())
 }
 
-#[cfg(hive_optimized_traversal)]
+#[cfg(all(hive_optimized_traversal, not(doc)))]
 macro_rules! impl_traversal {
     (|$slot:ident| $item:expr) => {
         #[inline]
@@ -213,7 +213,7 @@ impl<'a, T, A: Allocator> Iterator for Iter<'a, T, A> {
         self.remaining
     }
 
-    #[cfg(hive_optimized_traversal)]
+    #[cfg(all(hive_optimized_traversal, not(doc)))]
     impl_traversal!(|slot| &*slot);
 }
 
@@ -269,7 +269,7 @@ impl<'a, T, A: Allocator> Iterator for IterMut<'a, T, A> {
         self.remaining
     }
 
-    #[cfg(hive_optimized_traversal)]
+    #[cfg(all(hive_optimized_traversal, not(doc)))]
     impl_traversal!(|slot| &mut *slot);
 }
 
@@ -339,7 +339,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         self.remaining
     }
 
-    #[cfg(hive_optimized_traversal)]
+    #[cfg(all(hive_optimized_traversal, not(doc)))]
     impl_traversal!(|slot| slot.read());
 }
 

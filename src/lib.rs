@@ -61,7 +61,8 @@
 
 #![no_std]
 #![cfg_attr(feature = "allocator_api", feature(allocator_api))]
-#![cfg_attr(hive_try_trait_v2, feature(try_trait_v2))]
+// The traversal probe uses rustc flags, while Rustdoc receives its own flags.
+#![cfg_attr(all(hive_try_trait_v2, not(doc)), feature(try_trait_v2))]
 
 #[cfg(feature = "std")]
 extern crate std;
