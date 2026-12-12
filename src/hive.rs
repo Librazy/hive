@@ -1424,22 +1424,75 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         if self.len == 0 {
             return;
         }
+        let tail = self.tail.unwrap();
         if needs_drop::<T>() {
-            while self.len != 0 {
-                unsafe { self.erase_raw(self.begin.element as *mut T) };
-            }
-            return;
+            // SAFETY: On success we immediately detach all cleared groups.
+            unsafe { self.drop_for_clear() };
         }
 
         // SAFETY: The nonempty active chain ends at tail and is disjoint
-        // from the reserved chain. No live values need to be dropped.
-        let tail = self.tail.take().unwrap();
+        // from the reserved chain. No values remain to be dropped.
         unsafe { (*tail.as_ptr()).next = self.reserved_groups };
         self.reserved_groups = self.head.take();
+        self.tail = None;
         self.erasure_groups_head = None;
         self.lookup_hint.set(None);
         self.begin = Cursor::null();
         self.len = 0;
+    }
+
+    /// Drops live elements in iteration order, leaving metadata intact on success.
+    ///
+    /// # Safety
+    ///
+    /// The caller must discard the active chain's metadata immediately on return.
+    unsafe fn drop_for_clear(&mut self) {
+        struct ClearGuard<'a, T, A: Allocator + Clone> {
+            hive: &'a mut Hive<T, A>,
+            dropped: usize,
+        }
+
+        impl<T, A: Allocator + Clone> Drop for ClearGuard<'_, T, A> {
+            fn drop(&mut self) {
+                // Only unwind pays for per-slot bookkeeping. The skipfields
+                // still describe the original live sequence, so remove its
+                // dropped prefix without running any more destructors.
+                for _ in 0..self.dropped {
+                    unsafe {
+                        let head = self.hive.head.unwrap();
+                        let first = head.as_ref().skipfield_at(0);
+                        self.hive.finish_erase(head, first);
+                    }
+                }
+            }
+        }
+
+        let mut guard = ClearGuard {
+            hive: self,
+            dropped: 0,
+        };
+        let mut current = guard.hive.head;
+        while let Some(group) = current {
+            let g = group.as_ref();
+            // Count each slot before calling user code, including a destructor
+            // that panics. active_count excludes the uninitialized tail.
+            if g.free_list_head == Group::<T, A>::none_index() {
+                for index in 0..g.active_count {
+                    guard.dropped += 1;
+                    g.element_ptr_mut(index).drop_in_place();
+                }
+            } else {
+                let mut index = 0;
+                for _ in 0..g.active_count {
+                    index += g.skipfield_at(index) as usize;
+                    guard.dropped += 1;
+                    g.element_ptr_mut(index as u16).drop_in_place();
+                    index += 1;
+                }
+            }
+            current = g.next;
+        }
+        core::mem::forget(guard);
     }
 
     /// Keeps only the elements for which `f` returns `true`.

@@ -3,7 +3,7 @@ use hive::allocator::{AllocError, Allocator, Global};
 use hive::{BlockCapacityLimits, Hive, Pool};
 use std::{
     alloc::Layout,
-    cell::Cell,
+    cell::{Cell, RefCell},
     panic::{catch_unwind, AssertUnwindSafe},
     ptr::NonNull,
     rc::Rc,
@@ -37,6 +37,69 @@ fn clear_panic_does_not_drop_element_twice() {
     assert_eq!(after.load(Ordering::SeqCst), 2);
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
+#[test]
+fn clear_panic_preserves_the_unvisited_suffix_across_blocks() {
+    struct Tracked<'a> {
+        id: usize,
+        panic_at: usize,
+        log: &'a RefCell<Vec<usize>>,
+    }
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            self.log.borrow_mut().push(self.id);
+            assert_ne!(self.id, self.panic_at, "destructor panic");
+        }
+    }
+
+    // One dense block, two fragmented blocks, and a partially filled tail.
+    let erased = [5, 6, 8, 11, 14];
+    let live: Vec<_> = (0..18).filter(|i| !erased.contains(i)).collect();
+    for (pos, &panic_at) in live.iter().enumerate() {
+        let log = RefCell::new(Vec::new());
+        let make = |id| Tracked {
+            id,
+            panic_at,
+            log: &log,
+        };
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(5, 5)).unwrap();
+        hive.reserve(25);
+        let ptrs: Vec<_> = (0..18).map(|i| hive.insert(make(i))).collect();
+        hive.retain(|v| !erased.contains(&v.id));
+        log.borrow_mut().clear();
+
+        assert!(catch_unwind(AssertUnwindSafe(|| hive.clear())).is_err());
+        assert_eq!(*log.borrow(), live[..=pos]);
+        let remaining = &live[pos + 1..];
+        assert_eq!(hive.len(), remaining.len());
+        assert!(hive.iter().map(|v| v.id).eq(remaining.iter().copied()));
+        assert!(hive
+            .iter()
+            .rev()
+            .map(|v| v.id)
+            .eq(remaining.iter().rev().copied()));
+        for (i, ptr) in ptrs.into_iter().enumerate() {
+            assert_eq!(
+                unsafe { hive.get(ptr) }.map(|v| v.id),
+                remaining.contains(&i).then_some(i)
+            );
+        }
+
+        // Reuse all holes, including the dropped prefix, before clearing again.
+        let added = 25 - remaining.len();
+        hive.extend((18..18 + added).map(make));
+        assert_eq!(hive.capacity(), 25);
+        hive.clear();
+        assert!(hive.is_empty());
+        drop(hive);
+        log.borrow_mut().sort_unstable();
+        assert!(log
+            .borrow()
+            .iter()
+            .copied()
+            .eq(live.iter().copied().chain(18..18 + added)));
+    }
+}
+
 #[test]
 fn pool_guard_panic_does_not_drop_element_twice() {
     let count = AtomicUsize::new(0);
