@@ -126,6 +126,8 @@ pub struct Hive<T, A: Allocator = Global> {
     tail: Option<NonNull<Group<T, A>>>,
     begin: Cursor<T, A>,
     erasure_groups_head: Option<NonNull<Group<T, A>>>,
+    // Reserved blocks contain no live values. Preserve active_count and
+    // constructed so reset can tell which skipfields need clearing after clear.
     reserved_groups: Option<NonNull<Group<T, A>>>,
     lookup_hint: Cell<Option<NonNull<Group<T, A>>>>,
     len: usize,
@@ -1398,6 +1400,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// blocks as well, call [`trim_capacity`](Hive::trim_capacity) or
     /// [`shrink_to_fit`](Hive::shrink_to_fit) afterwards.
     ///
+    /// Takes O(1) time if `T` needs no drop glue, otherwise O(n) plus the
+    /// cost of running the destructors.
+    ///
     /// # Panic safety
     ///
     /// If an element destructor panics, that element is removed and the hive
@@ -1416,9 +1421,25 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// assert_eq!(hive.len(), 0);
     /// ```
     pub fn clear(&mut self) {
-        while self.len != 0 {
-            unsafe { self.erase_raw(self.begin.element.cast_mut()) };
+        if self.len == 0 {
+            return;
         }
+        if needs_drop::<T>() {
+            while self.len != 0 {
+                unsafe { self.erase_raw(self.begin.element as *mut T) };
+            }
+            return;
+        }
+
+        // SAFETY: The nonempty active chain ends at tail and is disjoint
+        // from the reserved chain. No live values need to be dropped.
+        let tail = self.tail.take().unwrap();
+        unsafe { (*tail.as_ptr()).next = self.reserved_groups };
+        self.reserved_groups = self.head.take();
+        self.erasure_groups_head = None;
+        self.lookup_hint.set(None);
+        self.begin = Cursor::null();
+        self.len = 0;
     }
 
     /// Keeps only the elements for which `f` returns `true`.
