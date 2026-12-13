@@ -126,7 +126,6 @@ pub struct Hive<T, A: Allocator = Global> {
     head: Option<NonNull<Group<T, A>>>,
     tail: Option<NonNull<Group<T, A>>>,
     begin: Cursor<T, A>,
-    end: Cursor<T, A>,
     erasure_groups_head: Option<NonNull<Group<T, A>>>,
     reserved_groups: Option<NonNull<Group<T, A>>>,
     lookup_hint: Cell<Option<NonNull<Group<T, A>>>>,
@@ -172,14 +171,20 @@ impl<T, A: Allocator> Hive<T, A> {
         make_cursor(group, g.elements_base(), g.skipfield_ptr())
     }
 
-    unsafe fn end_cursor_of(group: NonNull<Group<T, A>>, constructed: u16) -> Cursor<T, A> {
-        let g = group.as_ref();
-        make_cursor(
-            group,
-            g.elements_base()
-                .add(constructed as usize * Group::<T, A>::SLOT_SIZE),
-            g.skipfield_ptr_at(constructed as usize),
-        )
+    fn end_cursor(&self) -> Cursor<T, A> {
+        let Some(tail) = self.tail else {
+            return null_cursor();
+        };
+        // SAFETY: The tail is linked and constructed is at most capacity.
+        // The skipfield includes a sentinel at capacity.
+        unsafe {
+            let g = tail.as_ref();
+            make_cursor(
+                tail,
+                g.element_ptr(g.constructed).cast(),
+                g.skipfield_ptr_at(g.constructed as usize),
+            )
+        }
     }
 }
 
@@ -195,7 +200,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             head: None,
             tail: None,
             begin: null_cursor(),
-            end: null_cursor(),
             erasure_groups_head: None,
             reserved_groups: None,
             lookup_hint: Cell::new(None),
@@ -336,18 +340,14 @@ impl<T, A: Allocator> Hive<T, A> {
     unsafe fn find_group_for(&self, element: *const u8) -> Option<NonNull<Group<T, A>>> {
         if let Some(group) = self.lookup_hint.get() {
             let gp = group.as_ptr();
-            let base = (*gp).elements_base();
-            let end = base.add((*gp).capacity as usize * Group::<T, A>::SLOT_SIZE);
-            if element >= base && element < end {
+            if (*gp).contains_address(element) {
                 return Some(group);
             }
 
             let mut forward = (*gp).next;
             while let Some(group) = forward {
                 let gp = group.as_ptr();
-                let base = (*gp).elements_base();
-                let end = base.add((*gp).capacity as usize * Group::<T, A>::SLOT_SIZE);
-                if element >= base && element < end {
+                if (*gp).contains_address(element) {
                     self.lookup_hint.set(Some(group));
                     return Some(group);
                 }
@@ -357,9 +357,7 @@ impl<T, A: Allocator> Hive<T, A> {
             let mut backward = (*gp).prev;
             while let Some(group) = backward {
                 let gp = group.as_ptr();
-                let base = (*gp).elements_base();
-                let end = base.add((*gp).capacity as usize * Group::<T, A>::SLOT_SIZE);
-                if element >= base && element < end {
+                if (*gp).contains_address(element) {
                     self.lookup_hint.set(Some(group));
                     return Some(group);
                 }
@@ -375,9 +373,7 @@ impl<T, A: Allocator> Hive<T, A> {
             }
 
             let gp = group.as_ptr();
-            let base = (*gp).elements_base();
-            let end = base.add((*gp).capacity as usize * Group::<T, A>::SLOT_SIZE);
-            if element >= base && element < end {
+            if (*gp).contains_address(element) {
                 self.lookup_hint.set(Some(group));
                 return Some(group);
             }
@@ -389,10 +385,6 @@ impl<T, A: Allocator> Hive<T, A> {
         let byte_ptr = ptr as *const u8;
         let group = self.find_group_for(byte_ptr)?;
         let gp = group.as_ptr();
-
-        if Some(group) == self.tail && byte_ptr >= self.end.element {
-            return None;
-        }
 
         // A previously erased pointer can still carry old provenance even
         // when its address matches a slot in the current allocation.
@@ -418,7 +410,7 @@ impl<T, A: Allocator> Hive<T, A> {
     unsafe fn count_from_cursor(&self, cursor: Cursor<T, A>) -> usize {
         let mut cur = cursor;
         let mut count = 0;
-        let last = self.end.advance_backward();
+        let last = self.end_cursor().advance_backward();
 
         loop {
             count += 1;
@@ -438,12 +430,12 @@ impl<T, A: Allocator> Hive<T, A> {
     /// Returns an iterator over shared references to all live elements, in
     /// insertion order.
     pub fn iter(&self) -> Iter<'_, T, A> {
-        unsafe { Iter::new(self.begin, self.end, self.len) }
+        unsafe { Iter::new(self.begin, self.end_cursor(), self.len) }
     }
     /// Returns an iterator over mutable references to all live elements, in
     /// insertion order.
     pub fn iter_mut(&mut self) -> IterMut<'_, T, A> {
-        unsafe { IterMut::new(self.begin, self.end, self.len) }
+        unsafe { IterMut::new(self.begin, self.end_cursor(), self.len) }
     }
 
     /// Returns a shared reference for a pointer previously returned by this
@@ -488,7 +480,7 @@ impl<T, A: Allocator> Hive<T, A> {
     pub unsafe fn iter_from(&self, ptr: *const T) -> Option<Iter<'_, T, A>> {
         let cursor = unsafe { self.cursor_from_ptr(ptr)? };
         let remaining = unsafe { self.count_from_cursor(cursor) };
-        unsafe { Some(Iter::new(cursor, self.end, remaining)) }
+        unsafe { Some(Iter::new(cursor, self.end_cursor(), remaining)) }
     }
 
     /// Returns a mutable iterator beginning at `ptr`.
@@ -502,7 +494,7 @@ impl<T, A: Allocator> Hive<T, A> {
     pub unsafe fn iter_mut_from(&mut self, ptr: *const T) -> Option<IterMut<'_, T, A>> {
         let cursor = unsafe { self.cursor_from_ptr(ptr)? };
         let remaining = unsafe { self.count_from_cursor(cursor) };
-        unsafe { Some(IterMut::new(cursor, self.end, remaining)) }
+        unsafe { Some(IterMut::new(cursor, self.end_cursor(), remaining)) }
     }
 }
 
@@ -512,7 +504,7 @@ impl<T, A: Allocator> IntoIterator for Hive<T, A> {
     fn into_iter(self) -> IntoIter<T, A> {
         let len = self.len;
         let begin = self.begin;
-        let end = self.end;
+        let end = self.end_cursor();
         let head = self.head;
         let reserved_groups = self.reserved_groups;
         let this = ManuallyDrop::new(self);
@@ -571,7 +563,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let gp = group.as_ptr();
         self.reserved_groups = (*gp).next;
         let gn = prev.map_or(0, |p| (*p.as_ptr()).group_number + 1);
-        Group::reset(group, None, prev, gn);
+        Group::reset(group, prev, gn);
         if let Some(p) = prev {
             (*p.as_ptr()).next = Some(group);
         }
@@ -635,12 +627,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             return;
         };
         let gp = tail.as_ptr();
-        assert_eq!(self.end.group, Some(tail), "end cursor must belong to tail");
-        let end_index = (*gp).index_from_element_ptr(self.end.element);
-        let distance = (*gp)
-            .capacity
-            .checked_sub(end_index)
-            .expect("end cursor exceeds tail capacity");
+        let end_index = (*gp).constructed;
+        let distance = (*gp).capacity - end_index;
         if distance == 0 {
             return;
         }
@@ -668,6 +656,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 self.add_to_erasures_list(tail);
             }
         }
+        (*gp).constructed = (*gp).capacity;
     }
 
     fn active_capacity(&self) -> usize {
@@ -703,12 +692,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             (*n.as_ptr()).prev = prev;
         } else {
             self.tail = prev;
-            // Former non-tail groups have a fully constructed or erased range.
-            // Preserve its boundary so erased suffix slots stay on the free list.
-            self.end = match prev {
-                Some(tail) => Self::end_cursor_of(tail, (*tail.as_ptr()).capacity),
-                None => null_cursor(),
-            };
         }
         if has_erasures {
             self.remove_from_erasures_list(group);
@@ -764,7 +747,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             self.tail = None;
             self.lookup_hint.set(None);
             self.begin = null_cursor();
-            self.end = null_cursor();
             unsafe {
                 self.capacity -= group.as_ref().capacity as usize;
                 Group::deallocate_group(group);
@@ -1054,15 +1036,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     where
         T: Default,
     {
-        let mut end_cursor = self.end;
-        let end_group = end_cursor.group.unwrap();
-        let gp = end_group.as_ptr();
-        let elem_byte = end_cursor.element as *mut u8;
-        let ptr = elem_byte as *mut T;
+        let gp = self.tail.unwrap().as_ptr();
+        debug_assert_eq!((*gp).constructed, (*gp).active_count);
+        let ptr = (*gp).element_ptr_mut((*gp).constructed);
         ptr.write(T::default());
-        end_cursor.element = elem_byte.add(Group::<T, A>::SLOT_SIZE);
-        end_cursor.skipfield = end_cursor.skipfield.add(Group::<T, A>::index_size());
-        self.end = end_cursor;
+        (*gp).constructed += 1;
         (*gp).active_count += 1;
         self.len += 1;
         ptr
@@ -1122,18 +1100,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             let gp = group.as_ptr();
             self.reserved_groups = (*gp).next;
             let gn = prev.map_or(0, |p| (*p.as_ptr()).group_number + 1);
-            (*gp).next = None;
-            (*gp).prev = prev;
-            (*gp).erasures_next = None;
-            (*gp).erasures_prev = None;
-            (*gp).free_list_head = Group::<T, A>::none_index();
-            (*gp).active_count = 0;
-            (*gp).group_number = gn;
-            core::ptr::write_bytes(
-                (*gp).skipfield_mut(),
-                0,
-                (*gp).capacity as usize * Group::<T, A>::index_size(),
-            );
+            Group::reset(group, prev, gn);
             PendingGroup::Reserved {
                 group,
                 capacity_counted: self.head.is_some() || self.len == 0,
@@ -1159,10 +1126,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let gp = group.as_ptr();
         let ptr = (*gp).element_ptr_mut(0);
         f(&mut *(ptr as *mut MaybeUninit<T>));
+        (*gp).constructed = 1;
         (*gp).active_count = 1;
         self.len = 1;
         self.begin = Self::begin_cursor_of(group);
-        self.end = Self::end_cursor_of(group, 1);
         ptr
     }
 
@@ -1170,15 +1137,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     where
         F: FnOnce(&mut MaybeUninit<T>),
     {
-        let mut end_cursor = self.end;
-        let end_group = end_cursor.group.unwrap();
-        let gp = end_group.as_ptr();
-        let elem_byte = end_cursor.element as *mut u8;
-        let ptr = elem_byte as *mut T;
+        let gp = self.tail.unwrap().as_ptr();
+        debug_assert_eq!((*gp).constructed, (*gp).active_count);
+        let ptr = (*gp).element_ptr_mut((*gp).constructed);
         f(&mut *(ptr as *mut MaybeUninit<T>));
-        end_cursor.element = elem_byte.add(Group::<T, A>::SLOT_SIZE);
-        end_cursor.skipfield = end_cursor.skipfield.add(Group::<T, A>::index_size());
-        self.end = end_cursor;
+        (*gp).constructed += 1;
         (*gp).active_count += 1;
         self.len += 1;
         ptr
@@ -1235,8 +1198,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let gp = group.as_ptr();
         let ptr = (*gp).element_ptr_mut(0);
         f(&mut *(ptr as *mut MaybeUninit<T>));
+        (*gp).constructed = 1;
         (*gp).active_count = 1;
-        self.end = Self::end_cursor_of(group, 1);
         self.len += 1;
         ptr
     }
@@ -1293,6 +1256,7 @@ impl<'a, T, A: Allocator + Clone> PendingGroupInsertion<'a, T, A> {
         let group = self.group.as_ptr();
         let gp = group.as_ptr();
         debug_assert!(self.prev.is_none());
+        (*gp).constructed = 1;
         (*gp).active_count = 1;
         if !self.group.capacity_is_counted() {
             self.hive.capacity += (*gp).capacity as usize;
@@ -1301,7 +1265,6 @@ impl<'a, T, A: Allocator + Clone> PendingGroupInsertion<'a, T, A> {
         self.hive.tail = Some(group);
         self.hive.len = 1;
         self.hive.begin = Hive::begin_cursor_of(group);
-        self.hive.end = Hive::end_cursor_of(group, 1);
         self.committed = true;
     }
 
@@ -1309,6 +1272,7 @@ impl<'a, T, A: Allocator + Clone> PendingGroupInsertion<'a, T, A> {
         let group = self.group.as_ptr();
         let gp = group.as_ptr();
         let prev = self.prev;
+        (*gp).constructed = 1;
         (*gp).active_count = 1;
         if !self.group.capacity_is_counted() {
             self.hive.capacity += (*gp).capacity as usize;
@@ -1320,7 +1284,6 @@ impl<'a, T, A: Allocator + Clone> PendingGroupInsertion<'a, T, A> {
             self.hive.head = Some(group);
         }
         self.hive.tail = Some(group);
-        self.hive.end = Hive::end_cursor_of(group, 1);
         self.hive.len += 1;
         self.committed = true;
     }
@@ -1476,7 +1439,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             if was_begin_group {
                 if self.len == 0 {
                     self.begin = null_cursor();
-                    self.end = null_cursor();
                 } else {
                     let head = self.head.unwrap();
                     let g = head.as_ref();
@@ -1607,6 +1569,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             let head = self.reserved_groups.expect("reserve allocated nothing");
             unsafe {
                 let hp = head.as_ptr();
+                // The loop above pushed at least one freshly allocated group.
+                debug_assert_eq!((*hp).constructed, 0);
+                debug_assert_eq!((*hp).active_count, 0);
+                debug_assert_eq!((*hp).free_list_head, Group::<T, A>::none_index());
                 let next = (*hp).next;
                 self.reserved_groups = next;
                 (*hp).next = None;
@@ -1615,7 +1581,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             self.tail = Some(head);
             self.lookup_hint.set(None);
             self.begin = unsafe { Self::begin_cursor_of(head) };
-            self.end = unsafe { Self::end_cursor_of(head, 0) };
         }
     }
 
@@ -1819,7 +1784,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             let source_head = source.head.unwrap();
             let source_tail = source.tail.unwrap();
             let source_begin = source.begin;
-            let source_end = source.end;
             let source_erasure_groups_head = source.erasure_groups_head;
             let source_len = source.len;
             let source_reserved = source.reserved_groups;
@@ -1828,7 +1792,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             source.head = None;
             source.tail = None;
             source.begin = null_cursor();
-            source.end = null_cursor();
             source.reserved_groups = None;
             source.lookup_hint.set(None);
 
@@ -1836,7 +1799,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 self.head = Some(source_head);
                 self.tail = Some(source_tail);
                 self.begin = source_begin;
-                self.end = source_end;
                 self.erasure_groups_head = source_erasure_groups_head;
                 self.len = source_len;
                 self.capacity = self.capacity.saturating_add(source_active_capacity);
@@ -1847,7 +1809,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 (*source_head.as_ptr()).prev = Some(tail);
                 self.append_erasures_list(source_erasure_groups_head);
                 self.tail = Some(source_tail);
-                self.end = source_end;
                 self.len += source_len;
                 self.capacity += source_active_capacity;
             }

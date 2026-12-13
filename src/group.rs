@@ -16,6 +16,10 @@ pub(crate) struct Group<T, A: Allocator> {
     pub(crate) free_list_head: u16,
     pub(crate) capacity: u16,
     pub(crate) active_count: u16,
+    // Exclusive end of live or erased slots. Non-tail active groups cover
+    // their entire capacity. From here through the sentinel all entries
+    // are zero, even while reserved, so zero denotes a clean skipfield.
+    pub(crate) constructed: u16,
     pub(crate) group_number: usize,
     pub(crate) allocator: A,
     pub(crate) _marker: PhantomData<T>,
@@ -134,6 +138,7 @@ impl<T, A: Allocator> Group<T, A> {
             free_list_head: Self::none_index(),
             capacity,
             active_count: 0,
+            constructed: 0,
             group_number,
             allocator,
             _marker: PhantomData,
@@ -163,29 +168,40 @@ impl<T, A: Allocator> Group<T, A> {
 
     pub(crate) unsafe fn reset(
         this: NonNull<Group<T, A>>,
-        next: Option<NonNull<Group<T, A>>>,
         prev: Option<NonNull<Group<T, A>>>,
         group_number: usize,
     ) {
         // Use raw-pointer access so we do not create overlapping `&mut Group`
         // borrows with callers that already hold a raw pointer to the group.
         let gp = this.as_ptr();
-        (*gp).next = next;
+        (*gp).next = None;
         (*gp).prev = prev;
         (*gp).erasures_next = None;
         (*gp).erasures_prev = None;
         (*gp).free_list_head = Self::none_index();
-        (*gp).active_count = 1;
+        (*gp).active_count = 0;
         (*gp).group_number = group_number;
-        let cap = (*gp).capacity as usize;
-        let sf = (*gp).skipfield_mut();
-        core::ptr::write_bytes(sf, 0, cap * Self::index_size());
+        // Fresh reserves and rolled-back initializations are already clean.
+        // An emptied group can still have erased slots even with no free list.
+        let used = (*gp).constructed;
+        if used != 0 {
+            core::ptr::write_bytes((*gp).skipfield_mut(), 0, used as usize * Self::index_size());
+            (*gp).constructed = 0;
+        }
     }
 
     // ── Accessors ──
 
     pub(crate) unsafe fn elements_base(&self) -> *mut u8 {
         self.allocation.as_ptr()
+    }
+
+    // Check addresses only. An old pointer may have different provenance
+    // from the current allocation at the same address.
+    pub(crate) unsafe fn contains_address(&self, element: *const u8) -> bool {
+        let base = self.elements_base();
+        let end = base.add(self.constructed as usize * Self::SLOT_SIZE);
+        element >= base && element < end
     }
 
     pub(crate) unsafe fn element_ptr_mut(&self, index: u16) -> *mut T {

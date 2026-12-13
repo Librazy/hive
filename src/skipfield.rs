@@ -40,7 +40,7 @@ impl<T, A: Allocator> Cursor<T, A> {
         let sf_base = g.skipfield_ptr();
         let elem_base = g.elements_base();
         let slot_size = Group::<T, A>::SLOT_SIZE;
-        let cap = g.capacity as usize;
+        let cap = g.constructed as usize;
         let sf_idx = self.skipfield.offset_from(sf_base) as usize / Group::<T, A>::index_size();
 
         if sf_idx + 1 < cap {
@@ -141,7 +141,7 @@ impl<T, A: Allocator> Cursor<T, A> {
 }
 
 unsafe fn find_last_active<T, A: Allocator>(g: &Group<T, A>) -> (*const u8, usize) {
-    let cap = g.capacity as usize;
+    let cap = g.constructed as usize;
     // Former non-tail groups are fully constructed or have their unused
     // suffix marked erased by splice.
     let mut idx = cap.checked_sub(1).expect("empty group");
