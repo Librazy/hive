@@ -16,6 +16,7 @@ use crate::skipfield::Cursor;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::mem::needs_drop;
+use core::ops::ControlFlow;
 #[cfg(all(hive_optimized_traversal, not(doc)))]
 use core::ops::Try;
 use core::ptr::NonNull;
@@ -73,7 +74,6 @@ macro_rules! impl_nth {
 
 // Keep the scan position local to a block. Commit it even if the callback
 // panics, so a consuming iterator still drops exactly its unvisited elements.
-#[cfg(all(hive_optimized_traversal, not(doc)))]
 struct BlockProgress<'a, T, A: Allocator> {
     front: &'a mut Cursor<T, A>,
     remaining: &'a mut usize,
@@ -81,7 +81,6 @@ struct BlockProgress<'a, T, A: Allocator> {
     visited: usize,
 }
 
-#[cfg(all(hive_optimized_traversal, not(doc)))]
 impl<T, A: Allocator> Drop for BlockProgress<'_, T, A> {
     fn drop(&mut self) {
         *self.remaining -= self.visited;
@@ -98,14 +97,17 @@ impl<T, A: Allocator> Drop for BlockProgress<'_, T, A> {
 ///
 /// The cursors and remaining count must describe a valid iterator range.
 /// The callback gets each slot once and must preserve the block metadata.
-#[cfg(all(hive_optimized_traversal, not(doc)))]
+/// With tracking disabled the caller must discard the iterator without
+/// accessing the remaining slots, even on unwind.
 #[inline]
-unsafe fn try_visit<T, A: Allocator, R: Try<Output = ()>>(
+unsafe fn fold_blocks<T, A: Allocator, B, E>(
     front: &mut Cursor<T, A>,
     back: Cursor<T, A>,
     remaining: &mut usize,
-    mut visit: impl FnMut(*mut T) -> R,
-) -> R {
+    track: bool,
+    mut acc: B,
+    mut visit: impl FnMut(B, *mut T) -> ControlFlow<E, B>,
+) -> ControlFlow<E, B> {
     while *remaining != 0 {
         let group = front.group.unwrap().as_ref();
         let start = front.index;
@@ -114,21 +116,36 @@ unsafe fn try_visit<T, A: Allocator, R: Try<Output = ()>>(
         } else {
             group.constructed as usize
         };
+        // A dense run has a constant stride, including for padded and
+        // zero-sized values. Keep the by-value loop free of cursor updates.
+        if !track && group.active_count == group.constructed {
+            let base = front.element.cast_mut().cast::<u8>();
+            for offset in 0..end - start {
+                acc = visit(acc, base.add(offset * Group::<T, A>::SLOT_SIZE).cast())?;
+            }
+            *remaining -= end - start;
+            if *remaining != 0 {
+                let next = group.next.unwrap();
+                *front = Cursor::at(next, next.as_ref().skipfield_at(0) as usize);
+            }
+            continue;
+        }
+
         let mut progress = BlockProgress {
             front,
             remaining,
             last_index: start,
             visited: 0,
         };
-        let mut visit_slot = |index: usize| {
+        let mut visit_slot = |acc, index: usize| {
             progress.last_index = index;
             progress.visited += 1;
-            visit(group.element_ptr_mut(index as u16))
+            visit(acc, group.element_ptr_mut(index as u16))
         };
 
         if group.free_list_head == Group::<T, A>::none_index() {
             for index in start..end {
-                visit_slot(index)?;
+                acc = visit_slot(acc, index)?;
             }
         } else {
             let mut index = start;
@@ -159,7 +176,7 @@ unsafe fn try_visit<T, A: Allocator, R: Try<Output = ()>>(
                     if word == 0 {
                         let word_end = index + entries_per_word;
                         for slot in index..word_end {
-                            visit_slot(slot)?;
+                            acc = visit_slot(acc, slot)?;
                         }
                         index = word_end;
                     } else {
@@ -170,7 +187,7 @@ unsafe fn try_visit<T, A: Allocator, R: Try<Output = ()>>(
                         let last_live = (u64::BITS - 1 - live.leading_zeros()) / entry_bits;
                         while live != 0 {
                             let offset = live.trailing_zeros() / entry_bits;
-                            visit_slot(index + offset as usize)?;
+                            acc = visit_slot(acc, index + offset as usize)?;
                             live &= live - 1;
                         }
                         index += last_live as usize + 1;
@@ -184,39 +201,65 @@ unsafe fn try_visit<T, A: Allocator, R: Try<Output = ()>>(
             }
 
             while index < end {
-                visit_slot(index)?;
+                acc = visit_slot(acc, index)?;
                 index += 1;
                 // The skipfield has a sentinel at the block's capacity.
                 index += group.skipfield_at(index) as usize;
             }
         }
     }
-    R::from_output(())
+    ControlFlow::Continue(acc)
 }
 
-#[cfg(all(hive_optimized_traversal, not(doc)))]
 macro_rules! impl_traversal {
     (|$slot:ident| $item:expr) => {
         #[inline]
-        fn for_each<F: FnMut(Self::Item)>(mut self, mut f: F) {
-            let _: Option<()> = self.try_for_each(|item| {
-                f(item);
-                Some(())
-            });
+        fn fold<B, F>(mut self, init: B, mut f: F) -> B
+        where
+            F: FnMut(B, Self::Item) -> B,
+        {
+            // SAFETY: The iterator owns access to the remaining slots. Only
+            // an owning iterator with drop glue needs its position on unwind.
+            let result = unsafe {
+                fold_blocks(
+                    &mut self.front,
+                    self.back,
+                    &mut self.remaining,
+                    needs_drop::<Self::Item>(),
+                    init,
+                    |acc, $slot| {
+                        ControlFlow::<core::convert::Infallible, _>::Continue(f(acc, $item))
+                    },
+                )
+            };
+            match result {
+                ControlFlow::Continue(acc) => acc,
+                ControlFlow::Break(never) => match never {},
+            }
         }
 
+        #[cfg(all(hive_optimized_traversal, not(doc)))]
         #[inline]
-        fn try_for_each<F, R>(&mut self, mut f: F) -> R
+        fn try_fold<B, F, R>(&mut self, init: B, mut f: F) -> R
         where
-            F: FnMut(Self::Item) -> R,
-            R: Try<Output = ()>,
+            F: FnMut(B, Self::Item) -> R,
+            R: Try<Output = B>,
         {
-            // The iterator owns access to this range and the scan records
-            // each slot as consumed before passing it to the callback.
-            unsafe {
-                try_visit(&mut self.front, self.back, &mut self.remaining, |$slot| {
-                    f($item)
-                })
+            // SAFETY: Record each slot before invoking user code so the
+            // iterator can resume after a short circuit or panic.
+            let result = unsafe {
+                fold_blocks(
+                    &mut self.front,
+                    self.back,
+                    &mut self.remaining,
+                    true,
+                    init,
+                    |acc, $slot| f(acc, $item).branch(),
+                )
+            };
+            match result {
+                ControlFlow::Continue(acc) => R::from_output(acc),
+                ControlFlow::Break(residual) => R::from_residual(residual),
             }
         }
     };
@@ -265,7 +308,6 @@ impl<'a, T, A: Allocator> Iterator for Iter<'a, T, A> {
         self.remaining
     }
 
-    #[cfg(all(hive_optimized_traversal, not(doc)))]
     impl_traversal!(|slot| &*slot);
 }
 
@@ -321,7 +363,6 @@ impl<'a, T, A: Allocator> Iterator for IterMut<'a, T, A> {
         self.remaining
     }
 
-    #[cfg(all(hive_optimized_traversal, not(doc)))]
     impl_traversal!(|slot| &mut *slot);
 }
 
@@ -391,7 +432,6 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
         self.remaining
     }
 
-    #[cfg(all(hive_optimized_traversal, not(doc)))]
     impl_traversal!(|slot| slot.read());
 }
 

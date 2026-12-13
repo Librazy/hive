@@ -6,13 +6,19 @@ A Rust port of [`plf::hive`](https://github.com/mattreecebentley/plf_hive), the 
 
 `Hive<T>` stores elements across multiple memory blocks and tracks erased slots via a skipfield. Insertions reuse erased slots, so element addresses remain stable across insertions and across erasure of other elements. Operations that explicitly compact or reshape blocks may invalidate pointers. This makes `Hive` well-suited for object pools, entity-component systems, particle systems, and workloads that need stable references with frequent insertion and erasure.
 
-Builds on stable Rust by default. Hive automatically uses block-wise traversal
-for `Iterator::for_each` and `Iterator::try_for_each` when the compiler
-supports overriding `try_for_each`.
+Builds on stable Rust by default. Shared, mutable and consuming iterators
+process whole blocks in `fold`, including through `for_each` and `map(...).sum()`.
+For example, `iter().skip(n).fold(...)` uses `nth` to jump over the prefix
+and scans the remaining blocks. Consuming iterators still drop skipped values
+in order when needed.
+
+Hive also specializes `try_fold` and thus `try_for_each` when the compiler
+supports the `Try` trait. A short circuit leaves the iterator positioned
+after the item that stopped the fold.
 
 If you restrict nightly features with Cargo's `-Zallow-features` and the
 allowlist excludes `try_trait_v2`, set `HIVE_DISABLE_OPTIMIZED_TRAVERSAL=1`
-to use the standard iterator implementations.
+to disable the `try_fold` override. Block-wise `fold` remains available.
 
 ## Getting Started
 

@@ -48,9 +48,10 @@
 //! # Toolchain support
 //!
 //! Default builds work on stable Rust. The `allocator_api` feature requires
-//! nightly for custom allocator support. Hive automatically uses block-wise
-//! traversal for `Iterator::for_each` and `Iterator::try_for_each` when the
-//! compiler supports overriding `try_for_each`.
+//! nightly for custom allocator support. Hive uses block-wise traversal for
+//! `Iterator::fold` and `Iterator::for_each` on stable Rust. It also specializes
+//! `Iterator::try_fold` and `Iterator::try_for_each` when the compiler supports
+//! overriding `try_fold` with the `Try` trait.
 //!
 //! # Object pools
 //!
