@@ -514,6 +514,68 @@ fn bench_hive_for_each(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_hive_folds(c: &mut Criterion) {
+    use std::ops::ControlFlow;
+
+    let mut group = c.benchmark_group("hive_folds");
+    let values: Vec<_> = (0..LARGE_N as u32).collect();
+    group.bench_function("slice_sum", |b| {
+        b.iter(|| {
+            black_box(&values)
+                .iter()
+                .map(|&x| u64::from(x))
+                .sum::<u64>()
+        });
+    });
+    let limits = BlockCapacityLimits::new(4096, 4096);
+    for (layout, step) in [("dense", None), ("erased_1_in_16", Some(16))] {
+        let mut hive = Hive::try_new(limits).unwrap();
+        hive.extend(values.iter().copied());
+        if let Some(step) = step {
+            hive.retain(|&x| x % step != 0);
+        }
+        let skip = hive.len() * 3 / 4 + 17;
+        let stop = values[LARGE_N / 2 + 1];
+        group.bench_function(BenchmarkId::new("map_sum", layout), |b| {
+            b.iter(|| black_box(&hive).iter().map(|&x| u64::from(x)).sum::<u64>());
+        });
+        group.bench_function(BenchmarkId::new("skip_sum", layout), |b| {
+            b.iter(|| {
+                black_box(&hive)
+                    .iter()
+                    .skip(black_box(skip))
+                    .map(|&x| u64::from(x))
+                    .sum::<u64>()
+            });
+        });
+        group.bench_function(BenchmarkId::new("try_fold", layout), |b| {
+            b.iter(|| {
+                let stop = black_box(stop);
+                black_box(&hive).iter().try_fold(0u64, |sum, &x| {
+                    if x == stop {
+                        ControlFlow::Break(sum)
+                    } else {
+                        ControlFlow::Continue(sum + u64::from(x))
+                    }
+                })
+            });
+        });
+    }
+
+    // Unused capacity must not count as holes in the word-scan heuristic.
+    let mut tail = Hive::try_new(limits).unwrap();
+    tail.extend(0..2048u32);
+    tail.retain(|&x| x % 16 != 0);
+    group.bench_function("partial_tail_for_each", |b| {
+        b.iter(|| {
+            let mut sum = 0u64;
+            black_box(&tail).iter().for_each(|&x| sum += u64::from(x));
+            sum
+        });
+    });
+    group.finish();
+}
+
 fn bench_erase_reinsert(c: &mut Criterion) {
     let mut group = c.benchmark_group("erase_reinsert_every_10th");
     group.bench_function(BenchmarkId::new("Hive erase+insert", INSERT_PATH_N), |b| {
@@ -716,6 +778,7 @@ criterion_group! {
         bench_iteration,
         bench_clear,
         bench_hive_for_each,
+        bench_hive_folds,
         bench_erase_reinsert,
         bench_iterator_jumps,
         bench_mixed_stable_reference,
