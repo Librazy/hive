@@ -8,7 +8,6 @@ use core::ptr::NonNull;
 
 pub(crate) struct Group<T, A: Allocator> {
     pub(crate) allocation: NonNull<u8>,
-    pub(crate) allocation_size: usize,
     pub(crate) next: Option<NonNull<Group<T, A>>>,
     pub(crate) prev: Option<NonNull<Group<T, A>>>,
     pub(crate) erasures_next: Option<NonNull<Group<T, A>>>,
@@ -20,7 +19,6 @@ pub(crate) struct Group<T, A: Allocator> {
     // their entire capacity. From here through the sentinel all entries
     // are zero, even while reserved, so zero denotes a clean skipfield.
     pub(crate) constructed: u16,
-    pub(crate) group_number: usize,
     pub(crate) allocator: A,
     pub(crate) _marker: PhantomData<T>,
 }
@@ -75,11 +73,19 @@ impl<T, A: Allocator> Group<T, A> {
         }
     }
 
-    pub(crate) fn compute_allocation_size(capacity: u16, slot_size: usize) -> usize {
+    fn compute_allocation_size(capacity: u16, slot_size: usize) -> usize {
         slot_size
             .checked_mul(capacity as usize)
             .and_then(|elements| elements.checked_add(Self::index_size() * (capacity as usize + 1)))
             .expect("hive: element allocation size overflow")
+    }
+
+    // Capacity stays fixed for the lifetime of the allocation, including
+    // while reserved or spliced into a different hive.
+    fn data_layout(capacity: u16) -> Layout {
+        let size = Self::compute_allocation_size(capacity, Self::SLOT_SIZE);
+        Layout::from_size_align(size, Self::allocation_align())
+            .expect("hive: invalid element layout")
     }
 
     pub(crate) fn allocate(
@@ -90,12 +96,8 @@ impl<T, A: Allocator> Group<T, A> {
     where
         A: Clone,
     {
-        let slot_size = Self::SLOT_SIZE;
-        let alloc_size = Self::compute_allocation_size(capacity, slot_size);
-
         // Reject invalid layouts before allocating the header, avoiding a leak.
-        let elem_layout = Layout::from_size_align(alloc_size, Self::allocation_align())
-            .expect("hive: invalid element layout");
+        let elem_layout = Self::data_layout(capacity);
         let group_layout = Layout::new::<Group<T, A>>();
         let group_ptr = allocator
             .allocate(group_layout)
@@ -117,7 +119,8 @@ impl<T, A: Allocator> Group<T, A> {
 
         let allocation: NonNull<u8> = alloc_block.cast::<u8>();
 
-        let skipfield_base = unsafe { allocation.as_ptr().add(slot_size * capacity as usize) };
+        let skipfield_base =
+            unsafe { allocation.as_ptr().add(Self::SLOT_SIZE * capacity as usize) };
         unsafe {
             core::ptr::write_bytes(
                 skipfield_base,
@@ -126,11 +129,8 @@ impl<T, A: Allocator> Group<T, A> {
             );
         }
 
-        let group_number = prev.map_or(0, |p| unsafe { p.as_ref().group_number + 1 });
-
         let group = Group {
             allocation,
-            allocation_size: alloc_size,
             next: None,
             prev,
             erasures_next: None,
@@ -139,7 +139,6 @@ impl<T, A: Allocator> Group<T, A> {
             capacity,
             active_count: 0,
             constructed: 0,
-            group_number,
             allocator,
             _marker: PhantomData,
         };
@@ -150,27 +149,17 @@ impl<T, A: Allocator> Group<T, A> {
         }
     }
 
-    pub(crate) unsafe fn deallocate_data(&self) {
-        let elem_layout = Layout::from_size_align(self.allocation_size, Self::allocation_align())
-            .expect("hive: invalid element layout");
-        self.allocator
-            .deallocate(self.allocation.cast::<u8>(), elem_layout);
-    }
-
     pub(crate) unsafe fn deallocate_group(this: NonNull<Group<T, A>>) {
         let g = this.as_ref();
-        g.deallocate_data();
+        g.allocator
+            .deallocate(g.allocation, Self::data_layout(g.capacity));
         let group_layout = Layout::new::<Group<T, A>>();
         // Move the allocator out before releasing its storage.
         let allocator = core::ptr::read(&g.allocator);
         allocator.deallocate(this.cast::<u8>(), group_layout);
     }
 
-    pub(crate) unsafe fn reset(
-        this: NonNull<Group<T, A>>,
-        prev: Option<NonNull<Group<T, A>>>,
-        group_number: usize,
-    ) {
+    pub(crate) unsafe fn reset(this: NonNull<Group<T, A>>, prev: Option<NonNull<Group<T, A>>>) {
         // Use raw-pointer access so we do not create overlapping `&mut Group`
         // borrows with callers that already hold a raw pointer to the group.
         let gp = this.as_ptr();
@@ -180,7 +169,6 @@ impl<T, A: Allocator> Group<T, A> {
         (*gp).erasures_prev = None;
         (*gp).free_list_head = Self::none_index();
         (*gp).active_count = 0;
-        (*gp).group_number = group_number;
         // Fresh reserves and rolled-back initializations are already clean.
         // An emptied group can still have erased slots even with no free list.
         let used = (*gp).constructed;

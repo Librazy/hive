@@ -521,8 +521,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let group = self.reserved_groups.expect("no reserved groups");
         let gp = group.as_ptr();
         self.reserved_groups = (*gp).next;
-        let gn = prev.map_or(0, |p| (*p.as_ptr()).group_number + 1);
-        Group::reset(group, prev, gn);
+        Group::reset(group, prev);
         if let Some(p) = prev {
             (*p.as_ptr()).next = Some(group);
         }
@@ -1043,8 +1042,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         if let Some(group) = self.reserved_groups {
             let gp = group.as_ptr();
             self.reserved_groups = (*gp).next;
-            let gn = prev.map_or(0, |p| (*p.as_ptr()).group_number + 1);
-            Group::reset(group, prev, gn);
+            Group::reset(group, prev);
             PendingGroup::Reserved {
                 group,
                 capacity_counted: self.head.is_some() || self.len == 0,
