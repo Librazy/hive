@@ -142,7 +142,10 @@ fn folds_after_jumps_observe_both_bounds_and_resume_after_a_break() {
         let next = values.iter().position(|&x| x == 145).unwrap();
         assert_eq!(result.unwrap_err(), values[131..next]);
         assert_eq!(iter.len(), end - next);
-        assert_eq!(iter.copied().sum::<u32>(), values[next..end].iter().sum());
+        assert_eq!(
+            iter.copied().sum::<u32>(),
+            values[next..end].iter().sum::<u32>()
+        );
 
         let mut iter = h.iter_mut();
         let first = iter.nth(63).unwrap();
@@ -169,7 +172,7 @@ fn fold_skips_padded_and_zero_sized_values_by_live_count() {
     hive.extend(0..55u8);
     assert_eq!(
         hive.into_iter().skip(19).map(u32::from).sum::<u32>(),
-        (19..55).sum()
+        (19..55).sum::<u32>()
     );
     let mut units = Hive::try_new(BlockCapacityLimits::new(16, 16)).unwrap();
     units.extend([(); 53]);
