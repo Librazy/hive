@@ -265,7 +265,7 @@ impl<T, A: Allocator> Group<T, A> {
     }
 
     pub(crate) fn is_full(&self) -> bool {
-        self.active_count == self.capacity
+        self.constructed == self.capacity
     }
 
     pub(crate) unsafe fn index_from_element_ptr(&self, ptr: *const u8) -> u16 {

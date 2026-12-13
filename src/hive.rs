@@ -878,7 +878,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 self.insert_default_reuse_erased(eg)
             } else if let Some(tail) = self.tail {
                 if !(*tail.as_ptr()).is_full() {
-                    self.insert_default_append_tail()
+                    // The tail is untouched if Default panics before the write.
+                    self.insert_append_tail_with(|slot| {
+                        slot.write(T::default());
+                    })
                 } else {
                     self.insert_default_new_group()
                 }
@@ -1032,20 +1035,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         ptr
     }
 
-    unsafe fn insert_default_append_tail(&mut self) -> *mut T
-    where
-        T: Default,
-    {
-        let gp = self.tail.unwrap().as_ptr();
-        debug_assert_eq!((*gp).constructed, (*gp).active_count);
-        let ptr = (*gp).element_ptr_mut((*gp).constructed);
-        ptr.write(T::default());
-        (*gp).constructed += 1;
-        (*gp).active_count += 1;
-        self.len += 1;
-        ptr
-    }
-
     unsafe fn insert_default_reuse_erased(&mut self, erasure_group: NonNull<Group<T, A>>) -> *mut T
     where
         T: Default,
@@ -1138,11 +1127,14 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         F: FnOnce(&mut MaybeUninit<T>),
     {
         let gp = self.tail.unwrap().as_ptr();
-        debug_assert_eq!((*gp).constructed, (*gp).active_count);
-        let ptr = (*gp).element_ptr_mut((*gp).constructed);
+        // All holes are filled before appending. Both counts therefore
+        // advance from the same index, and only after initialization.
+        let index = (*gp).constructed;
+        debug_assert_eq!(index, (*gp).active_count);
+        let ptr = (*gp).element_ptr_mut(index);
         f(&mut *(ptr as *mut MaybeUninit<T>));
-        (*gp).constructed += 1;
-        (*gp).active_count += 1;
+        (*gp).constructed = index + 1;
+        (*gp).active_count = index + 1;
         self.len += 1;
         ptr
     }
