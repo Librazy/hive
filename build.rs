@@ -16,15 +16,18 @@ impl Iterator for Probe {
         None
     }
 
-    fn try_for_each<F, R>(&mut self, mut f: F) -> R
+    fn try_fold<B, F, R>(&mut self, init: B, mut f: F) -> R
     where
-        F: FnMut(()) -> R,
-        R: Try<Output = ()>,
+        F: FnMut(B, ()) -> R,
+        R: Try<Output = B>,
     {
         if let Some(item) = self.next() {
-            f(item)?;
+            return match f(init, item).branch() {
+                core::ops::ControlFlow::Continue(acc) => R::from_output(acc),
+                core::ops::ControlFlow::Break(err) => R::from_residual(err),
+            };
         }
-        R::from_output(())
+        R::from_output(init)
     }
 }
 "#;
@@ -97,6 +100,9 @@ fn main() {
         compiler.args(rustflags.split('\x1f'));
     }
 
+    // Lints such as -Dmissing_docs say nothing about support for Try.
+    // Cap them after user flags, solely for the synthetic crate.
+    compiler.arg("--cap-lints=allow");
     let mut ungated = probe_traversal(&mut compiler, &source, "");
     if target != host
         && ungated.as_ref().is_some_and(|output| {
@@ -110,6 +116,7 @@ fn main() {
         // of a custom target JSON file. Check the same Try API on the host.
         compiler = probe_compiler(&host, &source, &out_dir);
         pass_feature_flags(&mut compiler, &rustflags);
+        compiler.arg("--cap-lints=allow");
         ungated = probe_traversal(&mut compiler, &source, "");
     }
 
