@@ -169,6 +169,34 @@ fn consuming_traversal_tracks_progress_on_unwind() {
 }
 
 #[test]
+fn consuming_fold_drops_each_value_once_after_skip_and_panic() {
+    struct Tracked<'a>(usize, &'a [Cell<usize>]);
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            let count = &self.1[self.0];
+            count.set(count.get() + 1);
+        }
+    }
+    for panic_at in [15, 21, 34] {
+        let drops = [const { Cell::new(0) }; 37];
+        let mut h = Hive::try_new(BlockCapacityLimits::new(16, 16)).unwrap();
+        h.extend((0..drops.len()).map(|i| Tracked(i, &drops)));
+        h.retain(|x| x.0 != 20);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let mut iter = h.into_iter();
+            iter.next_back();
+            iter.skip(9).fold(Vec::new(), |mut acc, value| {
+                assert_ne!(value.0, panic_at);
+                acc.push(value);
+                acc
+            })
+        }));
+        assert!(result.is_err());
+        assert!(drops.iter().all(|count| count.get() == 1));
+    }
+}
+
+#[test]
 fn reshape_releases_old_allocator() {
     let owner = Arc::new(());
     let mut h = Hive::try_new_in(

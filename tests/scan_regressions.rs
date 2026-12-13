@@ -117,6 +117,66 @@ fn skipfield_words_handle_both_entry_widths_and_partial_ranges() {
 }
 
 #[test]
+fn folds_after_jumps_observe_both_bounds_and_resume_after_a_break() {
+    // Half-full tail, exactly at the word-scan cutoff and one hole beyond.
+    for holes in [0, 4, 5] {
+        let mut h = Hive::try_new(BlockCapacityLimits::new(64, 64)).unwrap();
+        h.extend(0..160u32);
+        let live = |&x: &u32| !(136..136 + holes).contains(&x);
+        h.retain(live);
+        let values: Vec<_> = (0..160).filter(live).collect();
+        let end = values.len() - 3;
+        let mut iter = h.iter();
+        assert_eq!(iter.nth_back(2), Some(&values[end]));
+        let result = iter
+            .by_ref()
+            .skip(131)
+            .try_fold(Vec::new(), |mut seen, &x| {
+                seen.push(x);
+                if x == 144 {
+                    Err(seen)
+                } else {
+                    Ok(seen)
+                }
+            });
+        let next = values.iter().position(|&x| x == 145).unwrap();
+        assert_eq!(result.unwrap_err(), values[131..next]);
+        assert_eq!(iter.len(), end - next);
+        assert_eq!(iter.copied().sum::<u32>(), values[next..end].iter().sum());
+
+        let mut iter = h.iter_mut();
+        let first = iter.nth(63).unwrap();
+        let last = iter.nth_back(2).unwrap();
+        let middle = iter.fold(Vec::new(), |mut refs, value| {
+            refs.push(value);
+            refs
+        });
+        *first += 1;
+        *last += 1;
+        for value in middle {
+            *value += 1;
+        }
+        let expected: Vec<_> = values[63..=end].iter().map(|x| x + 1).collect();
+        let mut iter = h.into_iter();
+        iter.nth_back(1);
+        assert!(iter.skip(63).eq(expected));
+    }
+}
+
+#[test]
+fn fold_skips_padded_and_zero_sized_values_by_live_count() {
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(16, 16)).unwrap();
+    hive.extend(0..55u8);
+    assert_eq!(
+        hive.into_iter().skip(19).map(u32::from).sum::<u32>(),
+        (19..55).sum()
+    );
+    let mut units = Hive::try_new(BlockCapacityLimits::new(16, 16)).unwrap();
+    units.extend([(); 53]);
+    assert_eq!(units.into_iter().skip(20).fold(0, |n, ()| n + 1), 33);
+}
+
+#[test]
 fn skipfield_word_detects_erased_run_with_zero_low_byte() {
     let mut hive = Hive::try_new(BlockCapacityLimits::new(2048, 2048)).unwrap();
     hive.extend(0..2048u32);
