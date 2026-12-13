@@ -243,10 +243,6 @@ impl<T, A: Allocator> Group<T, A> {
         }
     }
 
-    pub(crate) unsafe fn skipfield_ptr_at(&self, index: usize) -> *const u8 {
-        self.skipfield_ptr().add(index * Self::index_size())
-    }
-
     pub(crate) unsafe fn read_index_at(&self, ptr: *const u8) -> u16 {
         if Self::index_size() == 1 {
             *ptr as u16
@@ -266,12 +262,6 @@ impl<T, A: Allocator> Group<T, A> {
 
     pub(crate) fn is_full(&self) -> bool {
         self.constructed == self.capacity
-    }
-
-    pub(crate) unsafe fn index_from_element_ptr(&self, ptr: *const u8) -> u16 {
-        let offset_bytes = ptr.offset_from(self.elements_base());
-        debug_assert!(offset_bytes >= 0);
-        (offset_bytes as usize / Self::SLOT_SIZE) as u16
     }
 }
 

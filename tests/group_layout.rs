@@ -70,3 +70,50 @@ fn spliced_partial_tails_keep_their_own_boundaries() {
     dst.extend(3..9);
     assert!(dst.into_iter().rev().eq((0..9).rev()));
 }
+
+#[test]
+fn mixed_ends_keep_distinct_writable_slots_with_padding() {
+    fn check<const N: usize>() {
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(5, 5)).unwrap();
+        let slots: Vec<_> = (0..14u8).map(|x| hive.insert([x; N])).collect();
+        for i in [0, 3, 4, 5, 7, 10, 13] {
+            unsafe { hive.erase(slots[i]) };
+        }
+        // The lookup address comes from a shared reference. The mutable
+        // cursor must take its provenance from the group's allocation.
+        let start = hive.iter().next().unwrap() as *const _;
+        let mut iter = unsafe { hive.iter_mut_from(start) }.unwrap();
+        let mut refs = Vec::new();
+        while let Some(x) = iter.next() {
+            refs.push(x);
+            if let Some(y) = iter.next_back() {
+                refs.push(y);
+            }
+        }
+        for (x, i) in refs.into_iter().zip([1, 12, 2, 11, 6, 9, 8]) {
+            assert_eq!(*x, [i; N]);
+            *x = [i + 20; N];
+        }
+        let mut owned = hive.into_iter();
+        assert_eq!(owned.next_back(), Some([32; N]));
+        assert_eq!(owned.next(), Some([21; N]));
+        assert!(owned.eq([22, 26, 28, 29, 31].map(|i| [i; N])));
+    }
+    check::<1>();
+    check::<5>();
+}
+
+#[test]
+fn over_aligned_zero_sized_elements_keep_distinct_addresses() {
+    #[repr(align(64))]
+    struct Zst;
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
+    let slots: Vec<_> = (0..8).map(|_| hive.insert(Zst)).collect();
+    unsafe { hive.erase(slots[2]) };
+    let refs: Vec<_> = hive.iter_mut().rev().collect();
+    assert_eq!(refs.len(), 7);
+    for (x, i) in refs.into_iter().zip([7, 6, 5, 4, 3, 1, 0]) {
+        assert_eq!(x as *const _, slots[i]);
+        assert!(slots[i].is_aligned());
+    }
+}
