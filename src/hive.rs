@@ -176,7 +176,8 @@ impl<T, A: Allocator> Hive<T, A> {
         let g = group.as_ref();
         make_cursor(
             group,
-            g.elements_base().add(constructed as usize * g.slot_size),
+            g.elements_base()
+                .add(constructed as usize * Group::<T, A>::SLOT_SIZE),
             g.skipfield_ptr_at(constructed as usize),
         )
     }
@@ -276,7 +277,7 @@ impl<T, A: Allocator> Hive<T, A> {
     /// This is `usize::MAX / slot_size` and is effectively unbounded for
     /// practical element sizes.
     pub fn max_size(&self) -> usize {
-        usize::MAX / Group::<T, A>::compute_slot_size()
+        usize::MAX / Group::<T, A>::SLOT_SIZE
     }
     /// Returns the current block capacity limits.
     pub fn block_capacity_limits(&self) -> BlockCapacityLimits {
@@ -308,7 +309,7 @@ impl<T, A: Allocator> Hive<T, A> {
     }
 
     fn default_min_block_capacity() -> u16 {
-        let slot_size = Group::<T, A>::compute_slot_size().max(1);
+        let slot_size = Group::<T, A>::SLOT_SIZE;
         let adaptive =
             ((core::mem::size_of::<Self>() + core::mem::size_of::<Group<T, A>>()) * 2) / slot_size;
         adaptive
@@ -336,7 +337,7 @@ impl<T, A: Allocator> Hive<T, A> {
         if let Some(group) = self.lookup_hint.get() {
             let gp = group.as_ptr();
             let base = (*gp).elements_base();
-            let end = base.add((*gp).capacity as usize * (*gp).slot_size);
+            let end = base.add((*gp).capacity as usize * Group::<T, A>::SLOT_SIZE);
             if element >= base && element < end {
                 return Some(group);
             }
@@ -345,7 +346,7 @@ impl<T, A: Allocator> Hive<T, A> {
             while let Some(group) = forward {
                 let gp = group.as_ptr();
                 let base = (*gp).elements_base();
-                let end = base.add((*gp).capacity as usize * (*gp).slot_size);
+                let end = base.add((*gp).capacity as usize * Group::<T, A>::SLOT_SIZE);
                 if element >= base && element < end {
                     self.lookup_hint.set(Some(group));
                     return Some(group);
@@ -357,7 +358,7 @@ impl<T, A: Allocator> Hive<T, A> {
             while let Some(group) = backward {
                 let gp = group.as_ptr();
                 let base = (*gp).elements_base();
-                let end = base.add((*gp).capacity as usize * (*gp).slot_size);
+                let end = base.add((*gp).capacity as usize * Group::<T, A>::SLOT_SIZE);
                 if element >= base && element < end {
                     self.lookup_hint.set(Some(group));
                     return Some(group);
@@ -375,7 +376,7 @@ impl<T, A: Allocator> Hive<T, A> {
 
             let gp = group.as_ptr();
             let base = (*gp).elements_base();
-            let end = base.add((*gp).capacity as usize * (*gp).slot_size);
+            let end = base.add((*gp).capacity as usize * Group::<T, A>::SLOT_SIZE);
             if element >= base && element < end {
                 self.lookup_hint.set(Some(group));
                 return Some(group);
@@ -396,7 +397,7 @@ impl<T, A: Allocator> Hive<T, A> {
         // A previously erased pointer can still carry old provenance even
         // when its address matches a slot in the current allocation.
         let offset = byte_ptr.addr() - (*gp).elements_base().addr();
-        let index = (offset / (*gp).slot_size) as u16;
+        let index = (offset / Group::<T, A>::SLOT_SIZE) as u16;
         if (*gp).element_ptr(index) != ptr || (*gp).skipfield_at(index as usize) != 0 {
             return None;
         }
@@ -1059,7 +1060,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let elem_byte = end_cursor.element as *mut u8;
         let ptr = elem_byte as *mut T;
         ptr.write(T::default());
-        end_cursor.element = elem_byte.add((*gp).slot_size);
+        end_cursor.element = elem_byte.add(Group::<T, A>::SLOT_SIZE);
         end_cursor.skipfield = end_cursor.skipfield.add(Group::<T, A>::index_size());
         self.end = end_cursor;
         (*gp).active_count += 1;
@@ -1072,12 +1073,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         T: Default,
     {
         let gp = erasure_group.as_ptr();
-        let slot_size = (*gp).slot_size;
-        let elements_base = (*gp).elements_base();
         let index = (*gp).free_list_head;
         debug_assert_ne!(index, Group::<T, A>::none_index());
         let next_free = free_list::head_next::<T, A>(erasure_group);
-        let new_elem_byte = elements_base.add(index as usize * slot_size);
+        let new_elem_byte = (*gp).element_ptr_mut(index).cast::<u8>();
         let ptr = new_elem_byte as *mut T;
         let new_sf = (*gp).skipfield_ptr_at(index as usize);
 
@@ -1177,7 +1176,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let elem_byte = end_cursor.element as *mut u8;
         let ptr = elem_byte as *mut T;
         f(&mut *(ptr as *mut MaybeUninit<T>));
-        end_cursor.element = elem_byte.add((*gp).slot_size);
+        end_cursor.element = elem_byte.add(Group::<T, A>::SLOT_SIZE);
         end_cursor.skipfield = end_cursor.skipfield.add(Group::<T, A>::index_size());
         self.end = end_cursor;
         (*gp).active_count += 1;
@@ -1197,11 +1196,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         // a Rust `&Group` / `&mut Group` borrow across nested helper calls that
         // reborrow the same group (e.g. `remove_from_erasures_list`).
         let gp = erasure_group.as_ptr();
-        let slot_size = (*gp).slot_size;
-        let elements_base = (*gp).elements_base();
         let index = (*gp).free_list_head;
         debug_assert_ne!(index, Group::<T, A>::none_index());
-        let new_elem_byte = elements_base.add(index as usize * slot_size);
+        let new_elem_byte = (*gp).element_ptr_mut(index).cast::<u8>();
         let ptr = new_elem_byte as *mut T;
         let new_sf = (*gp).skipfield_ptr_at(index as usize);
 
@@ -1486,7 +1483,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                     let first = g.skipfield_at(0) as usize;
                     self.begin = make_cursor(
                         head,
-                        g.elements_base().add(first * g.slot_size),
+                        g.elements_base().add(first * Group::<T, A>::SLOT_SIZE),
                         g.skipfield_ptr_at(first),
                     );
                 }

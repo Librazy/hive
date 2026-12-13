@@ -39,7 +39,7 @@ impl<T, A: Allocator> Cursor<T, A> {
         let g = self.group.expect("null cursor").as_ref();
         let sf_base = g.skipfield_ptr();
         let elem_base = g.elements_base();
-        let slot_size = g.slot_size;
+        let slot_size = Group::<T, A>::SLOT_SIZE;
         let cap = g.capacity as usize;
         let sf_idx = self.skipfield.offset_from(sf_base) as usize / Group::<T, A>::index_size();
 
@@ -66,7 +66,8 @@ impl<T, A: Allocator> Cursor<T, A> {
                     (ng.elements_base(), ng.skipfield_ptr())
                 } else {
                     (
-                        ng.elements_base().add(sf0 as usize * ng.slot_size),
+                        ng.elements_base()
+                            .add(sf0 as usize * Group::<T, A>::SLOT_SIZE),
                         ng.skipfield_ptr_at(sf0 as usize),
                     )
                 };
@@ -94,7 +95,7 @@ impl<T, A: Allocator> Cursor<T, A> {
                 let ni = sf0 as usize;
                 Cursor {
                     group: Some(next),
-                    element: ng.elements_base().add(ni * ng.slot_size),
+                    element: ng.elements_base().add(ni * Group::<T, A>::SLOT_SIZE),
                     skipfield: ng.skipfield_ptr_at(ni),
                     _marker: PhantomData,
                 }
@@ -106,7 +107,7 @@ impl<T, A: Allocator> Cursor<T, A> {
         let g = self.group.expect("null cursor").as_ref();
         let sf_base = g.skipfield_ptr();
         let elem_base = g.elements_base();
-        let slot_size = g.slot_size;
+        let slot_size = Group::<T, A>::SLOT_SIZE;
         let sf_idx = self.skipfield.offset_from(sf_base) as usize / Group::<T, A>::index_size();
 
         let previous_index = sf_idx
@@ -125,7 +126,7 @@ impl<T, A: Allocator> Cursor<T, A> {
             let (sf_ptr, idx) = find_last_active(pg);
             (
                 Some(prev),
-                pg.elements_base().add(idx * pg.slot_size),
+                pg.elements_base().add(idx * Group::<T, A>::SLOT_SIZE),
                 sf_ptr,
             )
         };

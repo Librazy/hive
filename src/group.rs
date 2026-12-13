@@ -9,7 +9,6 @@ use core::ptr::NonNull;
 pub(crate) struct Group<T, A: Allocator> {
     pub(crate) allocation: NonNull<u8>,
     pub(crate) allocation_size: usize,
-    pub(crate) slot_size: usize,
     pub(crate) next: Option<NonNull<Group<T, A>>>,
     pub(crate) prev: Option<NonNull<Group<T, A>>>,
     pub(crate) erasures_next: Option<NonNull<Group<T, A>>>,
@@ -51,14 +50,25 @@ impl<T, A: Allocator> Group<T, A> {
         }
     }
 
-    pub(crate) fn compute_slot_size() -> usize {
-        let min_size = core::cmp::max(size_of::<T>(), 2 * Self::index_size());
+    // A vacant slot must hold two free-list indices. Round the stride up
+    // so every slot and the following skipfield have the required alignment.
+    pub(crate) const SLOT_SIZE: usize = {
+        let links = 2 * Self::index_size();
+        let size = if size_of::<T>() > links {
+            size_of::<T>()
+        } else {
+            links
+        };
         let align = Self::allocation_align();
-        min_size.div_ceil(align) * align
-    }
+        size.div_ceil(align) * align
+    };
 
-    pub(crate) fn allocation_align() -> usize {
-        core::cmp::max(align_of::<T>(), Self::index_align())
+    pub(crate) const fn allocation_align() -> usize {
+        if align_of::<T>() > Self::index_align() {
+            align_of::<T>()
+        } else {
+            Self::index_align()
+        }
     }
 
     pub(crate) fn compute_allocation_size(capacity: u16, slot_size: usize) -> usize {
@@ -76,7 +86,7 @@ impl<T, A: Allocator> Group<T, A> {
     where
         A: Clone,
     {
-        let slot_size = Self::compute_slot_size();
+        let slot_size = Self::SLOT_SIZE;
         let alloc_size = Self::compute_allocation_size(capacity, slot_size);
 
         // Reject invalid layouts before allocating the header, avoiding a leak.
@@ -117,7 +127,6 @@ impl<T, A: Allocator> Group<T, A> {
         let group = Group {
             allocation,
             allocation_size: alloc_size,
-            slot_size,
             next: None,
             prev,
             erasures_next: None,
@@ -180,23 +189,23 @@ impl<T, A: Allocator> Group<T, A> {
     }
 
     pub(crate) unsafe fn element_ptr_mut(&self, index: u16) -> *mut T {
-        self.elements_base().add(index as usize * self.slot_size) as *mut T
+        self.elements_base().add(index as usize * Self::SLOT_SIZE) as *mut T
     }
 
     pub(crate) unsafe fn element_ptr(&self, index: u16) -> *const T {
-        self.elements_base().add(index as usize * self.slot_size) as *const T
+        self.elements_base().add(index as usize * Self::SLOT_SIZE) as *const T
     }
 
     pub(crate) unsafe fn skipfield_mut(&self) -> *mut u8 {
         self.allocation
             .as_ptr()
-            .add(self.slot_size * self.capacity as usize)
+            .add(Self::SLOT_SIZE * self.capacity as usize)
     }
 
     pub(crate) unsafe fn skipfield_ptr(&self) -> *const u8 {
         self.allocation
             .as_ptr()
-            .add(self.slot_size * self.capacity as usize)
+            .add(Self::SLOT_SIZE * self.capacity as usize)
     }
 
     pub(crate) unsafe fn skipfield_at(&self, index: usize) -> u16 {
@@ -246,7 +255,7 @@ impl<T, A: Allocator> Group<T, A> {
     pub(crate) unsafe fn index_from_element_ptr(&self, ptr: *const u8) -> u16 {
         let offset_bytes = ptr.offset_from(self.elements_base());
         debug_assert!(offset_bytes >= 0);
-        (offset_bytes as usize / self.slot_size) as u16
+        (offset_bytes as usize / Self::SLOT_SIZE) as u16
     }
 }
 
@@ -254,6 +263,19 @@ impl<T, A: Allocator> Group<T, A> {
 mod tests {
     use super::Group;
     use crate::allocator::Global;
+
+    #[test]
+    fn stride_fits_links_and_preserves_alignment() {
+        #[repr(align(64))]
+        struct AlignedZst;
+
+        assert_eq!(Group::<(), Global>::SLOT_SIZE, 2);
+        assert_eq!(Group::<u8, Global>::SLOT_SIZE, 2);
+        assert_eq!(Group::<u16, Global>::SLOT_SIZE, 2);
+        assert_eq!(Group::<[u8; 3], Global>::SLOT_SIZE, 4);
+        assert_eq!(Group::<[u8; 5], Global>::SLOT_SIZE, 6);
+        assert_eq!(Group::<AlignedZst, Global>::SLOT_SIZE, 64);
+    }
 
     #[test]
     #[should_panic(expected = "element allocation size overflow")]
