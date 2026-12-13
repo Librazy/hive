@@ -168,14 +168,16 @@ impl<T, A: Allocator> Group<T, A> {
         (*gp).erasures_next = None;
         (*gp).erasures_prev = None;
         (*gp).free_list_head = Self::none_index();
-        (*gp).active_count = 0;
-        // Fresh reserves and rolled-back initializations are already clean.
-        // An emptied group can still have erased slots even with no free list.
+        // A dense group transferred intact to the reserve has a zero
+        // skipfield, just like a fresh allocation. Erasing the last live
+        // slot can leave stale entries even after the free list is detached.
         let used = (*gp).constructed;
-        if used != 0 {
+        debug_assert!((*gp).active_count <= used);
+        if (*gp).active_count != used {
             core::ptr::write_bytes((*gp).skipfield_mut(), 0, used as usize * Self::index_size());
-            (*gp).constructed = 0;
         }
+        (*gp).active_count = 0;
+        (*gp).constructed = 0;
     }
 
     // ── Accessors ──
@@ -269,6 +271,32 @@ mod tests {
         assert_eq!(Group::<[u8; 3], Global>::SLOT_SIZE, 4);
         assert_eq!(Group::<[u8; 5], Global>::SLOT_SIZE, 6);
         assert_eq!(Group::<AlignedZst, Global>::SLOT_SIZE, 64);
+    }
+
+    #[test]
+    fn reset_handles_intact_and_emptied_reserves() {
+        fn check<T>() {
+            let group = Group::<T, Global>::allocate(8, None, Global);
+            // SAFETY: This test owns the allocation. Model the metadata
+            // after values have been dropped, without reading any slots.
+            unsafe {
+                let gp = group.as_ptr();
+                for (used, active) in [(0, 0), (5, 5), (8, 8), (5, 4), (8, 0)] {
+                    (*gp).constructed = used;
+                    (*gp).active_count = active;
+                    if active < used {
+                        (*gp).write_skipfield_at(1, 1);
+                    }
+                    Group::reset(group, None);
+                    assert_eq!((*gp).active_count, 0);
+                    assert_eq!((*gp).constructed, 0);
+                    assert!((0..=8).all(|i| (*gp).skipfield_at(i) == 0));
+                }
+                Group::deallocate_group(group);
+            }
+        }
+        check::<u8>();
+        check::<u32>();
     }
 
     #[test]
