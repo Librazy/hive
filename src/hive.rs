@@ -394,6 +394,10 @@ impl<T, A: Allocator> Hive<T, A> {
                 live
             }
         };
+        if g.prev.is_none() {
+            // Only live slots before the cursor in the head are excluded.
+            return self.len - (g.active_count as usize - count);
+        }
         let mut next = g.next;
         while let Some(group) = next {
             let g = group.as_ref();
