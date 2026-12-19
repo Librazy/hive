@@ -32,8 +32,22 @@ impl Iterator for Probe {
 }
 "#;
 
-fn probe_traversal(compiler: &mut Command, source: &Path, feature: &str) -> Option<Output> {
-    let code = format!("#![no_std]\n{feature}\n{TRAVERSAL_PROBE}");
+const TRAVERSAL_FEATURE: &str = "#![feature(try_trait_v2)]";
+
+const FEATURE_PERMISSION_PROBE: &str = r#"
+//! Checks whether this build may enable the traversal feature.
+use core::ops::Try;
+
+const _: fn(()) -> Option<()> = Try::from_output;
+"#;
+
+fn compile_probe(
+    compiler: &mut Command,
+    source: &Path,
+    feature: &str,
+    probe: &str,
+) -> Option<Output> {
+    let code = format!("#![no_std]\n{feature}\n{probe}");
     fs::write(source, code).expect("failed to write traversal probe");
     compiler.output().ok()
 }
@@ -59,9 +73,28 @@ fn probe_compiler(target: &OsStr, source: &Path, out_dir: &Path) -> Command {
     compiler
 }
 
-fn pass_feature_flags(compiler: &mut Command, rustflags: &str) {
-    let mut flags = rustflags.split('\x1f');
+fn host_probe_flags<'a>(rustflags: &[&'a str]) -> Vec<&'a str> {
+    let mut host_flags = Vec::new();
+    let mut flags = rustflags.iter().copied();
     while let Some(flag) = flags.next() {
+        match flag.split('=').next().unwrap() {
+            "-A" | "-W" | "-D" | "-F" | "--allow" | "--warn" | "--deny" | "--forbid"
+            | "--force-warn" | "--cap-lints" => {
+                host_flags.push(flag);
+                if !flag.contains('=') {
+                    host_flags.extend(flags.next());
+                }
+                continue;
+            }
+            _ if flag
+                .strip_prefix('-')
+                .is_some_and(|option| option.starts_with(['A', 'W', 'D', 'F'])) =>
+            {
+                host_flags.push(flag);
+                continue;
+            }
+            _ => {}
+        }
         let option = if flag == "-Z" {
             flags.next()
         } else {
@@ -73,9 +106,10 @@ fn pass_feature_flags(compiler: &mut Command, rustflags: &str) {
                 Some("allow-features" | "allow_features" | "crate-attr" | "crate_attr")
             )
         }) {
-            compiler.args(["-Z", option]);
+            host_flags.extend(["-Z", option]);
         }
     }
+    host_flags
 }
 
 fn main() {
@@ -95,15 +129,14 @@ fn main() {
     let target = env::var_os("TARGET").expect("Cargo must set TARGET");
     let host = env::var_os("HOST").expect("Cargo must set HOST");
     let rustflags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
-    let mut compiler = probe_compiler(&target, &source, &out_dir);
-    if !rustflags.is_empty() {
-        compiler.args(rustflags.split('\x1f'));
-    }
+    let mut flags: Vec<_> = rustflags.split_terminator('\x1f').collect();
+    let mut probe_target = &target;
+    let mut compiler = probe_compiler(probe_target, &source, &out_dir);
 
     // Lints such as -Dmissing_docs say nothing about support for Try.
     // Cap them after user flags, solely for the synthetic crate.
-    compiler.arg("--cap-lints=allow");
-    let mut ungated = probe_traversal(&mut compiler, &source, "");
+    compiler.args(&flags).arg("--cap-lints=allow");
+    let mut ungated = compile_probe(&mut compiler, &source, "", TRAVERSAL_PROBE);
     if target != host
         && ungated.as_ref().is_some_and(|output| {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -114,15 +147,29 @@ fn main() {
     {
         // The standalone probe may lack Cargo-built core or know only the name
         // of a custom target JSON file. Check the same Try API on the host.
-        compiler = probe_compiler(&host, &source, &out_dir);
-        pass_feature_flags(&mut compiler, &rustflags);
-        compiler.arg("--cap-lints=allow");
-        ungated = probe_traversal(&mut compiler, &source, "");
+        probe_target = &host;
+        flags = host_probe_flags(&flags);
+        compiler = probe_compiler(probe_target, &source, &out_dir);
+        compiler.args(&flags).arg("--cap-lints=allow");
+        ungated = compile_probe(&mut compiler, &source, "", TRAVERSAL_PROBE);
     }
 
     if !ungated.is_some_and(|output| output.status.success()) {
-        let gated = probe_traversal(&mut compiler, &source, "#![feature(try_trait_v2)]");
+        let gated = compile_probe(&mut compiler, &source, TRAVERSAL_FEATURE, TRAVERSAL_PROBE);
         if !gated.is_some_and(|output| output.status.success()) {
+            return;
+        }
+        // Check the feature attribute at the user's lint levels. The minimal
+        // crate keeps lint checks on the synthetic iterator out of this test.
+        let mut compiler = probe_compiler(probe_target, &source, &out_dir);
+        compiler.args(flags);
+        let permission = compile_probe(
+            &mut compiler,
+            &source,
+            TRAVERSAL_FEATURE,
+            FEATURE_PERMISSION_PROBE,
+        );
+        if !permission.is_some_and(|output| output.status.success()) {
             return;
         }
         println!("cargo:rustc-cfg=hive_try_trait_v2");

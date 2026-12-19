@@ -27,8 +27,12 @@ jobs:
         }
         check_traversal '-Dmissing_docs -Zallow-features=try_trait_v2' enabled
         check_traversal '-Zallow-features=' disabled
+        check_traversal '-Dunstable-features' disabled
+        check_traversal '-F unstable_features' disabled
+        check_traversal '-Dunstable-features --cap-lints=warn' enabled
         check_traversal '-Dmissing_docs -Zallow-features=try_trait_v2' enabled
         HIVE_DISABLE_OPTIMIZED_TRAVERSAL=1 check_traversal '' disabled
+        RUSTFLAGS=-Dunstable-features cargo check --locked
 
   clippy:
     runs-on: ubuntu-latest
