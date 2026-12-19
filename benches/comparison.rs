@@ -173,6 +173,70 @@ fn bench_append(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_bulk_insertion(c: &mut Criterion) {
+    use criterion::{BatchSize, Throughput};
+
+    let mut group = c.benchmark_group("hive_bulk_insertion");
+    group.throughput(Throughput::Elements(MIXED_N as u64));
+    let values: Vec<u32> = (0..MIXED_N as u32).collect();
+
+    // Exclude teardown throughout. Only insert_many and collect include allocation.
+    group.bench_function("insert_many_growing", |b| {
+        b.iter_batched_ref(
+            Hive::new,
+            |h| h.insert_many(0..black_box(MIXED_N as u32)),
+            BatchSize::PerIteration,
+        );
+    });
+    group.bench_function("collect", |b| {
+        b.iter_batched(
+            || 0..black_box(MIXED_N as u32),
+            |range| range.collect::<Hive<_>>(),
+            BatchSize::PerIteration,
+        );
+    });
+    group.bench_function("extend_reserved", |b| {
+        b.iter_batched_ref(
+            || Hive::with_capacity(MIXED_N),
+            |h| h.extend(0..black_box(MIXED_N as u32)),
+            BatchSize::PerIteration,
+        );
+    });
+    group.bench_function("extend_reserved_slice", |b| {
+        b.iter_batched_ref(
+            || Hive::<u32>::with_capacity(MIXED_N),
+            |h| h.extend(black_box(values.as_slice())),
+            BatchSize::PerIteration,
+        );
+    });
+    group.bench_function("extend_reserved_u8", |b| {
+        b.iter_batched_ref(
+            || Hive::<u8>::with_capacity(MIXED_N),
+            |h| h.extend((0..black_box(MIXED_N)).map(|i| i as u8)),
+            BatchSize::PerIteration,
+        );
+    });
+
+    // Refill the same number of slots in isolated holes and longer erased runs.
+    for run in [1, 64] {
+        group.bench_function(BenchmarkId::new("extend_erased_run", run), |b| {
+            b.iter_batched_ref(
+                || {
+                    let mut h = Hive::with_capacity(2 * MIXED_N);
+                    for i in 0..2 * MIXED_N as u32 {
+                        h.insert(i);
+                    }
+                    h.retain(|i| i / run % 2 == 1);
+                    h
+                },
+                |h| h.extend(0..black_box(MIXED_N as u32)),
+                BatchSize::PerIteration,
+            );
+        });
+    }
+    group.finish();
+}
+
 fn bench_hive_insertion_paths(c: &mut Criterion) {
     let mut group = c.benchmark_group("hive_insertion_paths_non_trivial");
     group.bench_function(BenchmarkId::new("insert", INSERT_PATH_N), |b| {
@@ -515,6 +579,7 @@ criterion_group! {
     name = benches;
     config = Criterion::default().sample_size(20).measurement_time(Duration::from_secs(10));
     targets = bench_append,
+        bench_bulk_insertion,
         bench_hive_insertion_paths,
         bench_hive_huge_insertion_paths,
         bench_iteration,
