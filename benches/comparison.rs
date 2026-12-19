@@ -484,6 +484,74 @@ fn bench_group_layout(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_hive_sort(c: &mut Criterion) {
+    use criterion::BatchSize;
+
+    // Use identical input for every sample and exclude construction and drop.
+    let mut state = 42u32;
+    let random: Vec<_> = (0..MIXED_N)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        })
+        .collect();
+
+    let mut group = c.benchmark_group("hive_sort");
+    group.bench_function("random_u32", |b| {
+        b.iter_batched_ref(
+            || random.iter().copied().collect::<Hive<_>>(),
+            |h| black_box(h).sort(),
+            BatchSize::LargeInput,
+        );
+    });
+    group.bench_function("sorted_u32", |b| {
+        b.iter_batched_ref(
+            || (0..MIXED_N as u32).collect::<Hive<_>>(),
+            |h| black_box(h).sort(),
+            BatchSize::LargeInput,
+        );
+    });
+    group.bench_function("fragmented_u32", |b| {
+        b.iter_batched_ref(
+            || {
+                let mut h = Hive::with_capacity(MIXED_N);
+                let slots: Vec<_> = random.iter().map(|&x| h.insert(x)).collect();
+                for &slot in slots.iter().step_by(4) {
+                    // Each slot is live and erased only once.
+                    unsafe { h.erase(slot) };
+                }
+                h
+            },
+            |h| black_box(h).sort(),
+            BatchSize::LargeInput,
+        );
+    });
+    group.bench_function("random_u8", |b| {
+        b.iter_batched_ref(
+            || random.iter().map(|&x| x as u8).collect::<Hive<_>>(),
+            |h| black_box(h).sort(),
+            BatchSize::LargeInput,
+        );
+    });
+    group.bench_function("random_16_bytes", |b| {
+        b.iter_batched_ref(
+            || random.iter().map(|&x| [x; 4]).collect::<Hive<_>>(),
+            |h| black_box(h).sort_by(|a, b| a[0].cmp(&b[0])),
+            BatchSize::LargeInput,
+        );
+    });
+    group.bench_function("random_64_bytes", |b| {
+        b.iter_batched_ref(
+            || random.iter().map(|&x| [x; 16]).collect::<Hive<_>>(),
+            |h| black_box(h).sort_by(|a, b| a[0].cmp(&b[0])),
+            BatchSize::LargeInput,
+        );
+    });
+    group.finish();
+}
+
 fn bench_pointer_access(c: &mut Criterion) {
     let mut hive = Hive::with_capacity(LARGE_N);
     let ptrs: Vec<*const u64> = (0..LARGE_N as u64).map(|i| hive.insert(i)).collect();
@@ -518,6 +586,7 @@ criterion_group! {
         bench_hive_insertion_paths,
         bench_hive_huge_insertion_paths,
         bench_iteration,
+        bench_hive_sort,
         bench_erase_reinsert,
         bench_mixed_stable_reference,
         bench_pointer_access,
