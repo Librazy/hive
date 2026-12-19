@@ -8,9 +8,200 @@ fn filled(n: i32) -> Hive<i32> {
     hive
 }
 
+#[test]
+fn traversal_resumes_after_break_and_respects_both_ends() {
+    use std::ops::ControlFlow;
+
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
+    hive.extend(0..21u8);
+    hive.retain(|&value| !matches!(value, 0 | 6 | 7 | 16 | 17 | 19));
+
+    let mut iter = hive.iter();
+    assert_eq!(iter.next(), Some(&1));
+    assert_eq!(iter.next_back(), Some(&20));
+    let mut visited = Vec::new();
+    assert_eq!(
+        iter.try_for_each(|&value| {
+            visited.push(value);
+            if value == 5 {
+                ControlFlow::Break(value)
+            } else {
+                ControlFlow::Continue(())
+            }
+        }),
+        ControlFlow::Break(5)
+    );
+    assert_eq!(visited, [2, 3, 4, 5]);
+    assert_eq!(iter.len(), 9);
+    assert_eq!(iter.next_back(), Some(&18));
+    visited.clear();
+    iter.for_each(|&value| visited.push(value));
+    assert_eq!(visited, [8, 9, 10, 11, 12, 13, 14, 15]);
+
+    let mut refs = Vec::new();
+    let mut iter = hive.iter_mut();
+    assert_eq!(
+        iter.try_for_each(|value| {
+            let stop = *value == 8;
+            refs.push(value);
+            if stop {
+                Err(8)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(8)
+    );
+    iter.for_each(|value| refs.push(value));
+    for value in refs {
+        *value += 30;
+    }
+    let mut visited = Vec::new();
+    hive.into_iter().for_each(|value| visited.push(value));
+    assert_eq!(
+        visited,
+        [31, 32, 33, 34, 35, 38, 39, 40, 41, 42, 43, 44, 45, 48, 50]
+    );
+}
+
+#[test]
+fn skipfield_words_handle_both_entry_widths_and_partial_ranges() {
+    use std::ops::ControlFlow;
+
+    fn check<T: Copy + From<u8> + Into<u32>>() {
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(80, 80)).unwrap();
+        hive.extend((0..236u8).map(T::from));
+        let is_live =
+            |value| !matches!(value, 0..=1 | 5..=10 | 78..=79 | 82..=107 | 162 | 221..=224);
+        hive.retain(|&value| is_live(value.into()));
+        let expected: Vec<_> = (0..236).filter(|&value| is_live(value)).collect();
+
+        let mut iter = hive.iter();
+        assert_eq!(iter.next().map(|&value| value.into()), Some(2));
+        assert_eq!(iter.next_back().map(|&value| value.into()), Some(235));
+        let mut visited = Vec::new();
+        assert_eq!(
+            iter.try_for_each(|&value| {
+                let value = value.into();
+                visited.push(value);
+                if value == 4 {
+                    ControlFlow::Break(value)
+                } else {
+                    ControlFlow::Continue(())
+                }
+            }),
+            ControlFlow::Break(4)
+        );
+        assert_eq!(visited, [3, 4]);
+        assert_eq!(iter.len(), expected.len() - 4);
+        iter.for_each(|&value| visited.push(value.into()));
+        assert_eq!(visited, expected[1..expected.len() - 1]);
+
+        let mut refs = Vec::new();
+        hive.iter_mut().for_each(|value| refs.push(value));
+        assert_eq!(refs.len(), expected.len());
+        for (value, &original) in refs.into_iter().zip(&expected) {
+            assert_eq!((*value).into(), original);
+            *value = T::from(original as u8 + 1);
+        }
+        let mut moved = Vec::new();
+        hive.into_iter().for_each(|value| moved.push(value.into()));
+        assert_eq!(
+            moved,
+            expected.iter().map(|value| value + 1).collect::<Vec<_>>()
+        );
+    }
+
+    check::<u8>();
+    check::<u32>();
+}
+
+#[test]
+fn folds_after_jumps_observe_both_bounds_and_resume_after_a_break() {
+    // Half-full tail, exactly at the word-scan cutoff and one hole beyond.
+    for holes in [0, 4, 5] {
+        let mut h = Hive::try_new(BlockCapacityLimits::new(64, 64)).unwrap();
+        h.extend(0..160u32);
+        let live = |&x: &u32| !(136..136 + holes).contains(&x);
+        h.retain(live);
+        let values: Vec<_> = (0..160).filter(live).collect();
+        let end = values.len() - 3;
+        let mut iter = h.iter();
+        assert_eq!(iter.nth_back(2), Some(&values[end]));
+        let result = iter
+            .by_ref()
+            .skip(131)
+            .try_fold(Vec::new(), |mut seen, &x| {
+                seen.push(x);
+                if x == 144 {
+                    Err(seen)
+                } else {
+                    Ok(seen)
+                }
+            });
+        let next = values.iter().position(|&x| x == 145).unwrap();
+        assert_eq!(result.unwrap_err(), values[131..next]);
+        assert_eq!(iter.len(), end - next);
+        assert_eq!(
+            iter.copied().sum::<u32>(),
+            values[next..end].iter().sum::<u32>()
+        );
+
+        let mut iter = h.iter_mut();
+        let first = iter.nth(63).unwrap();
+        let last = iter.nth_back(2).unwrap();
+        let middle = iter.fold(Vec::new(), |mut refs, value| {
+            refs.push(value);
+            refs
+        });
+        *first += 1;
+        *last += 1;
+        for value in middle {
+            *value += 1;
+        }
+        let expected: Vec<_> = values[63..=end].iter().map(|x| x + 1).collect();
+        let mut iter = h.into_iter();
+        iter.nth_back(1);
+        assert!(iter.skip(63).eq(expected));
+    }
+}
+
+#[test]
+fn fold_skips_padded_and_zero_sized_values_by_live_count() {
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(16, 16)).unwrap();
+    hive.extend(0..55u8);
+    assert_eq!(
+        hive.into_iter().skip(19).map(u32::from).sum::<u32>(),
+        (19..55).sum::<u32>()
+    );
+    let mut units = Hive::try_new(BlockCapacityLimits::new(16, 16)).unwrap();
+    units.extend([(); 53]);
+    assert_eq!(units.into_iter().skip(20).fold(0, |n, ()| n + 1), 33);
+}
+
+#[test]
+fn skipfield_word_detects_erased_run_with_zero_low_byte() {
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(2048, 2048)).unwrap();
+    hive.extend(0..2048u32);
+    hive.retain(|value| !(258..514).contains(value));
+
+    let mut visited = Vec::new();
+    hive.iter().for_each(|&value| visited.push(value));
+    assert_eq!(visited, (0..258).chain(514..2048).collect::<Vec<_>>());
+}
+
 fn check_iterators(mut hive: Hive<i32>, expected: &[i32]) {
     assert_eq!(hive.len(), expected.len());
     assert_eq!(hive.iter().copied().collect::<Vec<_>>(), expected);
+    let mut visited = Vec::new();
+    assert_eq!(
+        hive.iter().try_for_each(|&value| {
+            visited.push(value);
+            Some(())
+        }),
+        Some(())
+    );
+    assert_eq!(visited, expected);
     assert_eq!(
         hive.iter().rev().copied().collect::<Vec<_>>(),
         expected.iter().rev().copied().collect::<Vec<_>>()
