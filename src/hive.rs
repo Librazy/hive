@@ -369,18 +369,43 @@ impl<T, A: Allocator> Hive<T, A> {
     }
 
     unsafe fn count_from_cursor(&self, cursor: Cursor<T, A>) -> usize {
-        let mut cur = cursor;
-        let mut count = 0;
-        let last = self.end_cursor().advance_backward();
-
-        loop {
-            count += 1;
-            if cur.group == last.group && cur.element == last.element {
-                break;
+        let g = cursor.group.unwrap().as_ref();
+        let start = cursor.index;
+        let mut count = if g.free_list_head == Group::<T, A>::none_index() {
+            g.active_count as usize - start
+        } else {
+            // Count the shorter side of the starting block. The tail may
+            // have unconstructed slots with zero skipfields beyond end.
+            let end = g.constructed as usize;
+            let prefix = start < end - start;
+            let (mut index, limit) = if prefix {
+                (g.skipfield_at(0) as usize, start)
+            } else {
+                (start, end)
+            };
+            let mut live = 0;
+            while index < limit {
+                live += 1;
+                index += 1;
+                // The skipfield includes a sentinel at capacity.
+                index += g.skipfield_at(index) as usize;
             }
-            cur = cur.advance_forward();
+            if prefix {
+                g.active_count as usize - live
+            } else {
+                live
+            }
+        };
+        if g.prev.is_none() {
+            // Only live slots before the cursor in the head are excluded.
+            return self.len - (g.active_count as usize - count);
         }
-
+        let mut next = g.next;
+        while let Some(group) = next {
+            let g = group.as_ref();
+            count += g.active_count as usize;
+            next = g.next;
+        }
         count
     }
 }
@@ -434,6 +459,8 @@ impl<T, A: Allocator> Hive<T, A> {
     /// Returns an iterator over shared references beginning at `ptr`.
     ///
     /// Returns `None` if `ptr` is not a valid live element.
+    /// The remaining length is computed from block counts, scanning at most
+    /// the starting block's skipfield.
     ///
     /// # Safety
     ///
@@ -447,6 +474,7 @@ impl<T, A: Allocator> Hive<T, A> {
     /// Returns a mutable iterator beginning at `ptr`.
     ///
     /// Returns `None` if `ptr` is not a valid live element.
+    /// Length computation follows [`iter_from`](Hive::iter_from).
     ///
     /// # Safety
     ///
@@ -1009,7 +1037,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             .is_some_and(|bg| erasure_group == bg && (index as usize) < begin.index);
 
         ptr.write(T::default());
-        if free_list::consume_head_skipblock_with_next::<T, A>(erasure_group, index, next_free) {
+        if free_list::consume_head_prefix(erasure_group, index, next_free, 1) {
             self.remove_from_erasures_list(erasure_group);
         }
         (*gp).active_count += 1;
@@ -1147,6 +1175,61 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         (*gp).active_count = 1;
         self.len += 1;
         ptr
+    }
+}
+
+/// Publish the initialized prefix once per run, even if Iterator::next panics.
+struct BulkFill<'a, T, A: Allocator + Clone> {
+    hive: &'a mut Hive<T, A>,
+    group: NonNull<Group<T, A>>,
+    // None for the unconstructed tail. An erased run stores its links in
+    // the first vacant slot, which the first write will overwrite.
+    next_free: Option<u16>,
+    written: u16,
+}
+
+impl<T, A: Allocator + Clone> BulkFill<'_, T, A> {
+    /// The range must be the current free-list head run or unused tail.
+    /// Returns false at the first None, including for non-fused iterators.
+    unsafe fn fill(mut self, start: u16, count: u16, iter: &mut impl Iterator<Item = T>) -> bool {
+        let base = (*self.group.as_ptr()).element_ptr_mut(start).cast::<u8>();
+        // Slots can be wider than T to accommodate inline free-list links.
+        let stride = Group::<T, A>::SLOT_SIZE;
+        for i in 0..count as usize {
+            let Some(value) = iter.next() else {
+                return false;
+            };
+            base.add(i * stride).cast::<T>().write(value);
+            self.written = (i + 1) as u16;
+        }
+        true
+    }
+}
+
+impl<T, A: Allocator + Clone> Drop for BulkFill<'_, T, A> {
+    fn drop(&mut self) {
+        if self.written == 0 {
+            return;
+        }
+        // SAFETY: fill owns the hive exclusively. Only the initialized prefix
+        // changed, so the old skipfield and group counts still describe the run.
+        unsafe {
+            let gp = self.group.as_ptr();
+            (*gp).active_count += self.written;
+            self.hive.len += self.written as usize;
+            if let Some(next) = self.next_free {
+                let index = (*gp).free_list_head;
+                if free_list::consume_head_prefix(self.group, index, next, self.written) {
+                    self.hive.remove_from_erasures_list(self.group);
+                }
+                if index == 0 && self.hive.head == Some(self.group) {
+                    self.hive.begin = Cursor::at(self.group, 0);
+                }
+            } else {
+                // All holes have been filled, so active_count is the end index.
+                (*gp).constructed = (*gp).active_count;
+            }
+        }
     }
 }
 
@@ -1751,8 +1834,57 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// on the iterator's size hint. It is equivalent to repeated
     /// [`insert`](Hive::insert) calls.
     pub fn insert_many<I: IntoIterator<Item = T>>(&mut self, iter: I) {
-        for item in iter {
-            self.insert_raw(item);
+        let mut iter = iter.into_iter();
+        // SAFETY: consume holes in the same order as insert, always starting
+        // at the head of a maximal erased run. Its first skipfield is its size.
+        while let Some(group) = self.erasure_groups_head {
+            unsafe {
+                let gp = group.as_ptr();
+                let index = (*gp).free_list_head;
+                let count = (*gp).skipfield_at(index as usize);
+                if count == 1 {
+                    let Some(value) = iter.next() else { return };
+                    self.insert_reuse_erased_with(
+                        |slot| {
+                            slot.write(value);
+                        },
+                        group,
+                    );
+                    continue;
+                }
+                let fill = BulkFill {
+                    hive: self,
+                    group,
+                    next_free: Some(free_list::head_next(group)),
+                    written: 0,
+                };
+                if !fill.fill(index, count, &mut iter) {
+                    return;
+                }
+            }
+        }
+
+        while let Some(first) = iter.next() {
+            // Reuse normal growth and allocation logic, and only link a new
+            // group once we have a value for it.
+            self.insert_raw(first);
+            // SAFETY: the tail is now nonempty and has no erased slots.
+            // Its unused suffix has a zeroed skipfield from allocation/reset.
+            unsafe {
+                let group = self.tail.unwrap();
+                let gp = group.as_ptr();
+                let start = (*gp).active_count;
+                let count = (*gp).capacity - start;
+                let fill = BulkFill {
+                    hive: self,
+                    group,
+                    next_free: None,
+                    written: 0,
+                };
+                if !fill.fill(start, count, &mut iter) {
+                    return;
+                }
+            }
         }
     }
 
@@ -1991,10 +2123,7 @@ impl<T: Clone, A: Allocator + Clone> Clone for Hive<T, A> {
         let mut new = Self::new_in(self.allocator.clone());
         new.min_block_capacity = self.min_block_capacity;
         new.max_block_capacity = self.max_block_capacity;
-        new.reserve(self.len);
-        for item in self.iter() {
-            new.insert(item.clone());
-        }
+        new.extend(self.iter().cloned());
         new
     }
 }
@@ -2003,12 +2132,8 @@ impl<T: Clone, A: Allocator + Clone> Clone for Hive<T, A> {
 
 impl<T> FromIterator<T> for Hive<T, Global> {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        let iter = iter.into_iter();
-        let (lower, _) = iter.size_hint();
-        let mut hive = Self::with_capacity(lower);
-        for item in iter {
-            hive.insert(item);
-        }
+        let mut hive = Self::new();
+        hive.extend(iter);
         hive
     }
 }
@@ -2018,9 +2143,7 @@ impl<T, A: Allocator + Clone> Extend<T> for Hive<T, A> {
         let iter = iter.into_iter();
         let (lower, _) = iter.size_hint();
         self.reserve(lower);
-        for item in iter {
-            let _ = self.insert_raw(item);
-        }
+        self.insert_many(iter);
     }
 }
 

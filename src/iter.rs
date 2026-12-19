@@ -15,6 +15,7 @@ use crate::group::Group;
 use crate::skipfield::Cursor;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
+use core::mem::needs_drop;
 use core::ptr::NonNull;
 
 // Both cursors point to live slots while remaining is nonzero. Each step
@@ -46,6 +47,26 @@ macro_rules! iter_next_back {
         }
         Some(result)
     }};
+}
+
+macro_rules! impl_nth {
+    ($nth:ident, $next:ident, $cursor:ident, $back:literal) => {
+        #[inline]
+        fn $nth(&mut self, n: usize) -> Option<Self::Item> {
+            if needs_drop::<Self::Item>() {
+                // IntoIter must drop skipped values in order. Advance before
+                // each drop so a panic leaves a resumable iterator.
+                for _ in 0..n {
+                    self.$next()?;
+                }
+            } else {
+                // SAFETY: The cursor bounds this iterator's remaining range.
+                // References and owned values without drop glue can be skipped.
+                unsafe { self.$cursor.skip::<$back>(&mut self.remaining, n) };
+            }
+            self.$next()
+        }
+    };
 }
 
 /// A shared iterator over the elements of a [`Hive`](crate::Hive).
@@ -80,6 +101,7 @@ impl<'a, T, A: Allocator> Iter<'a, T, A> {
 
 impl<'a, T, A: Allocator> Iterator for Iter<'a, T, A> {
     type Item = &'a T;
+    impl_nth!(nth, next, front, false);
     fn next(&mut self) -> Option<&'a T> {
         iter_next!(self, front, unsafe { &*self.front.element })
     }
@@ -92,6 +114,7 @@ impl<'a, T, A: Allocator> Iterator for Iter<'a, T, A> {
 }
 
 impl<'a, T, A: Allocator> DoubleEndedIterator for Iter<'a, T, A> {
+    impl_nth!(nth_back, next_back, back, true);
     fn next_back(&mut self) -> Option<&'a T> {
         iter_next_back!(self, back, unsafe { &*self.back.element })
     }
@@ -131,6 +154,7 @@ impl<'a, T, A: Allocator> IterMut<'a, T, A> {
 
 impl<'a, T, A: Allocator> Iterator for IterMut<'a, T, A> {
     type Item = &'a mut T;
+    impl_nth!(nth, next, front, false);
     fn next(&mut self) -> Option<&'a mut T> {
         iter_next!(self, front, unsafe { &mut *self.front.element.cast_mut() })
     }
@@ -143,6 +167,7 @@ impl<'a, T, A: Allocator> Iterator for IterMut<'a, T, A> {
 }
 
 impl<'a, T, A: Allocator> DoubleEndedIterator for IterMut<'a, T, A> {
+    impl_nth!(nth_back, next_back, back, true);
     fn next_back(&mut self) -> Option<&'a mut T> {
         iter_next_back!(self, back, unsafe { &mut *self.back.element.cast_mut() })
     }
@@ -196,6 +221,7 @@ impl<T, A: Allocator> IntoIter<T, A> {
 
 impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     type Item = T;
+    impl_nth!(nth, next, front, false);
     fn next(&mut self) -> Option<T> {
         iter_next!(self, front, unsafe { self.front.element.read() })
     }
@@ -208,6 +234,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
 }
 
 impl<T, A: Allocator> DoubleEndedIterator for IntoIter<T, A> {
+    impl_nth!(nth_back, next_back, back, true);
     fn next_back(&mut self) -> Option<T> {
         iter_next_back!(self, back, unsafe { self.back.element.read() })
     }
@@ -218,7 +245,9 @@ impl<T, A: Allocator> FusedIterator for IntoIter<T, A> {}
 
 impl<T, A: Allocator> Drop for IntoIter<T, A> {
     fn drop(&mut self) {
-        while self.next().is_some() {}
+        if needs_drop::<T>() {
+            while self.next().is_some() {}
+        }
 
         let mut g = self.head;
         while let Some(group) = g {

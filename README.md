@@ -49,6 +49,7 @@ See the [examples](./examples/) directory for more complete usage, including an 
 - **Stable addresses** — pointers returned by `insert` and `insert_mut` remain valid until the element is erased or a compaction operation such as `reshape`/`shrink_to_fit` moves elements.
 - **O(1) amortized insertion and erasure** — erased slots are immediately reused.
 - **Bidirectional iteration** — `iter`, `iter_mut`, and `IntoIterator`.
+- **Iterator jumps** — `nth` and `nth_back` skip whole blocks using live counts. Consuming iterators drop skipped values in order when `T` needs destruction.
 - **In-place construction** — `insert_with_uninit` and `insert_with_uninit_mut` using `MaybeUninit`.
 - **Erased-slot reuse** — pointers to erased elements become pointers to newly inserted elements.
 - **Bulk operations** — `insert_many`, `assign`, `assign_from_iter`, `Extend`, `FromIterator`.
@@ -80,7 +81,8 @@ cargo +nightly test --features allocator_api
 - `reserve(additional)` follows Rust collection semantics (additional capacity), not C++ total-capacity semantics.
 - `splice` returns `Result<(), IncompatibleSplice>` instead of throwing when source block capacities are incompatible with the destination limits.
 - No public C++-style iterator handle with ordering comparisons.
-- Range erasure by iterator pair, `merge`, and optimized `advance`/`distance` equivalents are not currently exposed.
+- Use `nth` or `nth_back` to skip and yield a value. To measure distance to the end from a live pointer, `iter_from` and `iter_mut_from` compute the remaining length (including that slot) using block counts. Once constructed, the iterator reports `len()` in constant time.
+- Range erasure by iterator pair and `merge` are not currently exposed.
 
 ## Benchmarks
 

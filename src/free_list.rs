@@ -140,35 +140,41 @@ pub(crate) unsafe fn consume_head_skipblock<T, A: Allocator>(
     group: NonNull<Group<T, A>>,
     index: u16,
 ) -> bool {
-    consume_head_skipblock_with_next(group, index, head_next(group))
+    consume_head_prefix(group, index, head_next(group), 1)
 }
 
-pub(crate) unsafe fn consume_head_skipblock_with_next<T, A: Allocator>(
+/// Consume `count` slots from the head run. The caller saves `next` before
+/// overwriting the inline links with the first element.
+pub(crate) unsafe fn consume_head_prefix<T, A: Allocator>(
     group: NonNull<Group<T, A>>,
     index: u16,
     next: u16,
+    count: u16,
 ) -> bool {
     let gp = group.as_ptr();
     debug_assert_eq!((*gp).free_list_head, index);
 
     let idx = index as usize;
     let old_len = (*gp).skipfield_at(idx);
-    debug_assert_ne!(old_len, 0, "consume_head_skipblock on active slot");
+    debug_assert!(count > 0 && count <= old_len);
 
     let none = Group::<T, A>::none_index();
-    if old_len == 1 {
+    core::ptr::write_bytes(
+        (*gp).skipfield_mut().add(idx * Group::<T, A>::index_size()),
+        0,
+        count as usize * Group::<T, A>::index_size(),
+    );
+    if old_len == count {
         (*gp).free_list_head = next;
         if next != none {
             write_prev(group, next, none);
         }
-        (*gp).write_skipfield_at(idx, 0);
     } else {
-        let new_len = old_len - 1;
-        let new_index = index + 1;
+        let new_len = old_len - count;
+        let new_index = index + count;
         let end = idx + old_len as usize - 1;
 
-        (*gp).write_skipfield_at(idx, 0);
-        (*gp).write_skipfield_at(idx + 1, new_len);
+        (*gp).write_skipfield_at(new_index as usize, new_len);
         (*gp).write_skipfield_at(end, new_len);
         (*gp).free_list_head = new_index;
         write_links(group, new_index, none, next);
