@@ -126,6 +126,8 @@ pub struct Hive<T, A: Allocator = Global> {
     tail: Option<NonNull<Group<T, A>>>,
     begin: Cursor<T, A>,
     erasure_groups_head: Option<NonNull<Group<T, A>>>,
+    // Reserved blocks contain no live values. Preserve active_count and
+    // constructed so reset can tell which skipfields need clearing after clear.
     reserved_groups: Option<NonNull<Group<T, A>>>,
     lookup_hint: Cell<Option<NonNull<Group<T, A>>>>,
     len: usize,
@@ -1481,6 +1483,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// blocks as well, call [`trim_capacity`](Hive::trim_capacity) or
     /// [`shrink_to_fit`](Hive::shrink_to_fit) afterwards.
     ///
+    /// Takes O(1) time if `T` needs no drop glue, otherwise O(n) plus the
+    /// cost of running the destructors.
+    ///
     /// # Panic safety
     ///
     /// If an element destructor panics, that element is removed and the hive
@@ -1499,9 +1504,78 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// assert_eq!(hive.len(), 0);
     /// ```
     pub fn clear(&mut self) {
-        while self.len != 0 {
-            unsafe { self.erase_raw(self.begin.element.cast_mut()) };
+        if self.len == 0 {
+            return;
         }
+        let tail = self.tail.unwrap();
+        if needs_drop::<T>() {
+            // SAFETY: On success we immediately detach all cleared groups.
+            unsafe { self.drop_for_clear() };
+        }
+
+        // SAFETY: The nonempty active chain ends at tail and is disjoint
+        // from the reserved chain. No values remain to be dropped.
+        unsafe { (*tail.as_ptr()).next = self.reserved_groups };
+        self.reserved_groups = self.head.take();
+        self.tail = None;
+        self.erasure_groups_head = None;
+        self.lookup_hint.set(None);
+        self.begin = Cursor::null();
+        self.len = 0;
+    }
+
+    /// Drops live elements in iteration order, leaving metadata intact on success.
+    ///
+    /// # Safety
+    ///
+    /// The caller must discard the active chain's metadata immediately on return.
+    unsafe fn drop_for_clear(&mut self) {
+        struct ClearGuard<'a, T, A: Allocator + Clone> {
+            hive: &'a mut Hive<T, A>,
+            dropped: usize,
+        }
+
+        impl<T, A: Allocator + Clone> Drop for ClearGuard<'_, T, A> {
+            fn drop(&mut self) {
+                // Only unwind pays for per-slot bookkeeping. The skipfields
+                // still describe the original live sequence, so remove its
+                // dropped prefix without running any more destructors.
+                for _ in 0..self.dropped {
+                    unsafe {
+                        let head = self.hive.head.unwrap();
+                        let first = head.as_ref().skipfield_at(0);
+                        self.hive.finish_erase(head, first);
+                    }
+                }
+            }
+        }
+
+        let mut guard = ClearGuard {
+            hive: self,
+            dropped: 0,
+        };
+        let mut current = guard.hive.head;
+        while let Some(group) = current {
+            let g = group.as_ref();
+            // Count each slot before calling user code, including a destructor
+            // that panics. active_count excludes the uninitialized tail.
+            if g.free_list_head == Group::<T, A>::none_index() {
+                for index in 0..g.active_count {
+                    guard.dropped += 1;
+                    g.element_ptr_mut(index).drop_in_place();
+                }
+            } else {
+                let mut index = 0;
+                for _ in 0..g.active_count {
+                    index += g.skipfield_at(index) as usize;
+                    guard.dropped += 1;
+                    g.element_ptr_mut(index as u16).drop_in_place();
+                    index += 1;
+                }
+            }
+            current = g.next;
+        }
+        core::mem::forget(guard);
     }
 
     /// Keeps only the elements for which `f` returns `true`.

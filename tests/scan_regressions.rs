@@ -101,6 +101,41 @@ fn removed_tail_and_erased_suffix_can_be_reused() {
 }
 
 #[test]
+fn clear_reuses_fragmented_blocks_and_existing_reserves() {
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+    hive.reserve(20);
+    hive.clear();
+    let ptrs: Vec<_> = (0..11u8).map(|i| hive.insert(i)).collect();
+    hive.retain(|v| !matches!(*v, 0 | 2 | 4 | 5 | 9));
+    // Leave the lookup hint pointing into the middle of the active chain.
+    assert_eq!(unsafe { hive.get(ptrs[6]) }, Some(&6));
+    hive.clear();
+    hive.clear();
+    assert_eq!(hive.capacity(), 20);
+    assert!(hive.iter().next().is_none());
+    for ptr in ptrs {
+        assert!(unsafe { hive.get(ptr) }.is_none());
+    }
+
+    // Exercise both insertion paths that promote reserved groups.
+    for i in 0..20 {
+        if i % 8 == 4 {
+            hive.insert_with(|v| *v = i);
+        } else {
+            hive.insert(i);
+        }
+    }
+    assert_eq!(hive.capacity(), 20);
+    assert!(hive.iter().copied().eq(0..20));
+    assert!(hive.iter().rev().copied().eq((0..20).rev()));
+    hive.clear();
+    hive.trim_capacity_to(8);
+    assert_eq!(hive.capacity(), 8);
+    hive.extend(0..8);
+    assert!(hive.into_iter().eq(0..8));
+}
+
+#[test]
 fn unique_removing_tail_preserves_owned_values() {
     let mut hive = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
     hive.extend((0..9).map(|_| Box::new(42)));
