@@ -108,6 +108,12 @@ impl BlockCapacityLimits {
 /// [`reshape`](Hive::reshape) or some [`shrink_to_fit`](Hive::shrink_to_fit)
 /// calls. Inserting other elements never moves existing ones.
 ///
+/// [`sort`](Hive::sort) and [`sort_by`](Hive::sort_by) preserve occupied slot
+/// addresses while rearranging the values in those slots. A saved pointer
+/// can therefore refer to a different value after sorting. During sorting,
+/// comparators should access elements through the supplied references,
+/// which may point into temporary scratch storage.
+///
 /// # Examples
 ///
 /// ```
