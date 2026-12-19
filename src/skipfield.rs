@@ -41,6 +41,74 @@ impl<T, A: Allocator> Cursor<T, A> {
         }
     }
 
+    /// Skip `n` items from one end of an iterator without reading their values.
+    ///
+    /// # Safety
+    /// The cursor and remaining count must describe a valid iterator range in
+    /// the requested direction. Skipped values must not require destruction.
+    #[inline]
+    pub(crate) unsafe fn skip<const BACK: bool>(&mut self, remaining: &mut usize, n: usize) {
+        if n >= *remaining {
+            *remaining = 0;
+        } else if n != 0 {
+            // A single step needs no block counting or edge checks.
+            *self = if n == 1 {
+                if BACK {
+                    self.advance_backward()
+                } else {
+                    self.advance_forward()
+                }
+            } else {
+                self.jump::<BACK>(n)
+            };
+            *remaining -= n;
+        }
+    }
+
+    // The caller has established that the destination is live. In particular
+    // a forward jump cannot reach the unconstructed suffix of a partial tail.
+    unsafe fn jump<const BACK: bool>(&self, mut n: usize) -> Self {
+        let mut group = self.group.unwrap();
+        let first = group.as_ref();
+        let mut index = self.index;
+
+        // The initial block may already be partially consumed at either end.
+        // Its entire live count applies only when starting at the near edge.
+        let skip_first = n >= first.active_count as usize
+            && if BACK {
+                index + 1 + first.skipfield_at(index + 1) as usize == first.constructed as usize
+            } else {
+                index == first.skipfield_at(0) as usize
+            };
+        if skip_first {
+            n -= first.active_count as usize;
+        } else {
+            match jump_within::<T, A, BACK>(first, index, n) {
+                Ok(i) => return Self::at(group, i),
+                Err(rest) => n = rest,
+            }
+        }
+
+        loop {
+            let g = group.as_ref();
+            group = if BACK { g.prev } else { g.next }.unwrap();
+            let g = group.as_ref();
+            let count = g.active_count as usize;
+            if n < count {
+                // Crossing backwards always enters a non-tail group.
+                index = if BACK {
+                    let last = g.constructed as usize - 1;
+                    last - g.skipfield_at(last) as usize
+                } else {
+                    g.skipfield_at(0) as usize
+                };
+                let target = jump_within::<T, A, BACK>(g, index, n).unwrap();
+                return Self::at(group, target);
+            }
+            n -= count;
+        }
+    }
+
     /// The cursor must be live and have a live successor.
     #[inline]
     pub unsafe fn advance_forward(&self) -> Self {
@@ -75,4 +143,37 @@ impl<T, A: Allocator> Cursor<T, A> {
         let last = pg.constructed as usize - 1;
         Self::at(prev, last - pg.skipfield_at(last) as usize)
     }
+}
+
+// Return the destination index, or the number still to skip in the next block.
+unsafe fn jump_within<T, A: Allocator, const BACK: bool>(
+    g: &Group<T, A>,
+    mut index: usize,
+    mut n: usize,
+) -> Result<usize, usize> {
+    if g.free_list_head == Group::<T, A>::none_index() {
+        let available = if BACK {
+            index + 1
+        } else {
+            g.active_count as usize - index
+        };
+        if n >= available {
+            return Err(n - available);
+        }
+        return Ok(if BACK { index - n } else { index + n });
+    }
+    while n != 0 {
+        n -= 1;
+        if BACK {
+            let prev = index.checked_sub(1).ok_or(n)?;
+            index = prev.checked_sub(g.skipfield_at(prev) as usize).ok_or(n)?;
+        } else {
+            index += 1;
+            index += g.skipfield_at(index) as usize;
+            if index == g.constructed as usize {
+                return Err(n);
+            }
+        }
+    }
+    Ok(index)
 }

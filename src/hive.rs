@@ -367,18 +367,43 @@ impl<T, A: Allocator> Hive<T, A> {
     }
 
     unsafe fn count_from_cursor(&self, cursor: Cursor<T, A>) -> usize {
-        let mut cur = cursor;
-        let mut count = 0;
-        let last = self.end_cursor().advance_backward();
-
-        loop {
-            count += 1;
-            if cur.group == last.group && cur.element == last.element {
-                break;
+        let g = cursor.group.unwrap().as_ref();
+        let start = cursor.index;
+        let mut count = if g.free_list_head == Group::<T, A>::none_index() {
+            g.active_count as usize - start
+        } else {
+            // Count the shorter side of the starting block. The tail may
+            // have unconstructed slots with zero skipfields beyond end.
+            let end = g.constructed as usize;
+            let prefix = start < end - start;
+            let (mut index, limit) = if prefix {
+                (g.skipfield_at(0) as usize, start)
+            } else {
+                (start, end)
+            };
+            let mut live = 0;
+            while index < limit {
+                live += 1;
+                index += 1;
+                // The skipfield includes a sentinel at capacity.
+                index += g.skipfield_at(index) as usize;
             }
-            cur = cur.advance_forward();
+            if prefix {
+                g.active_count as usize - live
+            } else {
+                live
+            }
+        };
+        if g.prev.is_none() {
+            // Only live slots before the cursor in the head are excluded.
+            return self.len - (g.active_count as usize - count);
         }
-
+        let mut next = g.next;
+        while let Some(group) = next {
+            let g = group.as_ref();
+            count += g.active_count as usize;
+            next = g.next;
+        }
         count
     }
 }
@@ -432,6 +457,8 @@ impl<T, A: Allocator> Hive<T, A> {
     /// Returns an iterator over shared references beginning at `ptr`.
     ///
     /// Returns `None` if `ptr` is not a valid live element.
+    /// The remaining length is computed from block counts, scanning at most
+    /// the starting block's skipfield.
     ///
     /// # Safety
     ///
@@ -445,6 +472,7 @@ impl<T, A: Allocator> Hive<T, A> {
     /// Returns a mutable iterator beginning at `ptr`.
     ///
     /// Returns `None` if `ptr` is not a valid live element.
+    /// Length computation follows [`iter_from`](Hive::iter_from).
     ///
     /// # Safety
     ///

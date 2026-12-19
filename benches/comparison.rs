@@ -382,6 +382,48 @@ fn bench_iteration(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_iterator_jumps(c: &mut Criterion) {
+    use hive::BlockCapacityLimits;
+
+    const N: usize = 262_144;
+    let mut group = c.benchmark_group("hive_iterator_jumps");
+    for layout in ["dense", "erased_1_in_16"] {
+        let mut h = Hive::try_new(BlockCapacityLimits::new(4096, 4096)).unwrap();
+        let slots: Vec<_> = (0..N as u32).map(|i| h.insert(i)).collect();
+        if layout == "erased_1_in_16" {
+            for &slot in slots.iter().step_by(16) {
+                // SAFETY: Each pointer identifies a distinct live element.
+                unsafe { h.erase(slot) };
+            }
+        }
+        let jump = h.len() * 2 / 3;
+        let start = slots[N / 3];
+        // Reuse the same live pointer to measure distance with a warm lookup hint.
+        assert!(unsafe { h.get(start) }.is_some());
+        group.bench_function(BenchmarkId::new("nth", layout), |b| {
+            b.iter(|| black_box(&h).iter().nth(black_box(jump)).copied());
+        });
+        group.bench_function(BenchmarkId::new("nth_back", layout), |b| {
+            b.iter(|| black_box(&h).iter().nth_back(black_box(jump)).copied());
+        });
+        group.bench_function(BenchmarkId::new("iter_from", layout), |b| {
+            b.iter(|| unsafe { black_box(&h).iter_from(black_box(start)).unwrap().len() });
+        });
+        group.bench_function(BenchmarkId::new("iter_mut_from", layout), |b| {
+            b.iter(|| unsafe {
+                black_box(&mut h)
+                    .iter_mut_from(black_box(start))
+                    .unwrap()
+                    .len()
+            });
+        });
+        group.bench_function(BenchmarkId::new("short_nth", layout), |b| {
+            b.iter(|| black_box(&h).iter().nth(black_box(1)).copied());
+        });
+    }
+    group.finish();
+}
+
 fn bench_erase_reinsert(c: &mut Criterion) {
     let mut group = c.benchmark_group("erase_reinsert_every_10th");
     group.bench_function(BenchmarkId::new("Hive erase+insert", INSERT_PATH_N), |b| {
@@ -584,6 +626,7 @@ criterion_group! {
         bench_hive_huge_insertion_paths,
         bench_iteration,
         bench_erase_reinsert,
+        bench_iterator_jumps,
         bench_mixed_stable_reference,
         bench_pointer_access,
         bench_group_layout
