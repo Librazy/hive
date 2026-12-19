@@ -17,6 +17,9 @@ use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
+// Both cursors point to live slots while remaining is nonzero. Each step
+// consumes one slot before yielding, so even mixed-end mutable iteration
+// and owning reads use each allocation-derived pointer at most once.
 macro_rules! iter_next {
     ($self:expr, $front:ident, $as_type:expr) => {{
         if $self.remaining == 0 {
@@ -78,11 +81,7 @@ impl<'a, T, A: Allocator> Iter<'a, T, A> {
 impl<'a, T, A: Allocator> Iterator for Iter<'a, T, A> {
     type Item = &'a T;
     fn next(&mut self) -> Option<&'a T> {
-        iter_next!(self, front, unsafe {
-            let g = self.front.group.unwrap().as_ref();
-            let idx = g.index_from_element_ptr(self.front.element);
-            &*(g.element_ptr(idx))
-        })
+        iter_next!(self, front, unsafe { &*self.front.element })
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.remaining, Some(self.remaining))
@@ -94,11 +93,7 @@ impl<'a, T, A: Allocator> Iterator for Iter<'a, T, A> {
 
 impl<'a, T, A: Allocator> DoubleEndedIterator for Iter<'a, T, A> {
     fn next_back(&mut self) -> Option<&'a T> {
-        iter_next_back!(self, back, unsafe {
-            let g = self.back.group.unwrap().as_ref();
-            let idx = g.index_from_element_ptr(self.back.element);
-            &*(g.element_ptr(idx))
-        })
+        iter_next_back!(self, back, unsafe { &*self.back.element })
     }
 }
 
@@ -137,11 +132,7 @@ impl<'a, T, A: Allocator> IterMut<'a, T, A> {
 impl<'a, T, A: Allocator> Iterator for IterMut<'a, T, A> {
     type Item = &'a mut T;
     fn next(&mut self) -> Option<&'a mut T> {
-        iter_next!(self, front, unsafe {
-            let g = self.front.group.unwrap().as_mut();
-            let idx = g.index_from_element_ptr(self.front.element);
-            &mut *(g.element_ptr_mut(idx))
-        })
+        iter_next!(self, front, unsafe { &mut *self.front.element.cast_mut() })
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.remaining, Some(self.remaining))
@@ -153,11 +144,7 @@ impl<'a, T, A: Allocator> Iterator for IterMut<'a, T, A> {
 
 impl<'a, T, A: Allocator> DoubleEndedIterator for IterMut<'a, T, A> {
     fn next_back(&mut self) -> Option<&'a mut T> {
-        iter_next_back!(self, back, unsafe {
-            let g = self.back.group.unwrap().as_mut();
-            let idx = g.index_from_element_ptr(self.back.element);
-            &mut *(g.element_ptr_mut(idx))
-        })
+        iter_next_back!(self, back, unsafe { &mut *self.back.element.cast_mut() })
     }
 }
 
@@ -210,11 +197,7 @@ impl<T, A: Allocator> IntoIter<T, A> {
 impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
-        iter_next!(self, front, unsafe {
-            let g = self.front.group.unwrap().as_mut();
-            let idx = g.index_from_element_ptr(self.front.element);
-            g.element_ptr(idx).read()
-        })
+        iter_next!(self, front, unsafe { self.front.element.read() })
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.remaining, Some(self.remaining))
@@ -226,11 +209,7 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
 
 impl<T, A: Allocator> DoubleEndedIterator for IntoIter<T, A> {
     fn next_back(&mut self) -> Option<T> {
-        iter_next_back!(self, back, unsafe {
-            let g = self.back.group.unwrap().as_mut();
-            let idx = g.index_from_element_ptr(self.back.element);
-            g.element_ptr(idx).read()
-        })
+        iter_next_back!(self, back, unsafe { self.back.element.read() })
     }
 }
 

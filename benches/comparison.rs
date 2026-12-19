@@ -396,6 +396,94 @@ fn bench_mixed_stable_reference(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_group_layout(c: &mut Criterion) {
+    use criterion::BatchSize;
+    use hive::BlockCapacityLimits;
+
+    // Fixed limits keep group boundaries identical even if header sizes change.
+    const N: usize = 65_536 + 127;
+    let limits = BlockCapacityLimits::new(4096, 4096);
+    let mut group = c.benchmark_group("hive_group_layout");
+    for layout in ["dense", "fragmented"] {
+        let mut hive = Hive::try_new(limits).unwrap();
+        let slots: Vec<_> = (0..N as u32).map(|x| hive.insert(x)).collect();
+        if layout == "fragmented" {
+            for &slot in slots.iter().step_by(16) {
+                // SAFETY: These distinct live slots have no outstanding borrows.
+                unsafe { hive.erase(slot) };
+            }
+        }
+        group.bench_function(BenchmarkId::new("forward", layout), |b| {
+            b.iter(|| {
+                let mut sum = 0u64;
+                for &x in black_box(&hive) {
+                    sum += u64::from(x);
+                }
+                sum
+            });
+        });
+        group.bench_function(BenchmarkId::new("reverse", layout), |b| {
+            b.iter(|| {
+                let mut sum = 0u64;
+                for &x in black_box(&hive).iter().rev() {
+                    sum += u64::from(x);
+                }
+                sum
+            });
+        });
+        group.bench_function(BenchmarkId::new("clone", layout), |b| {
+            b.iter_with_large_drop(|| black_box(&hive).clone());
+        });
+    }
+    for recycled in [false, true] {
+        let name = if recycled {
+            "recycled_u8"
+        } else {
+            "reserved_u8"
+        };
+        group.bench_function(name, |b| {
+            b.iter_batched_ref(
+                || {
+                    let mut h = Hive::with_capacity(N);
+                    if recycled {
+                        h.extend((0..N).map(|i| i as u8));
+                        h.clear();
+                    }
+                    h
+                },
+                |h| {
+                    for i in 0..N {
+                        h.insert(i as u8);
+                    }
+                    black_box(&*h);
+                },
+                BatchSize::LargeInput,
+            );
+        });
+    }
+    group.bench_function("reuse_single_u32", |b| {
+        b.iter_batched_ref(
+            || {
+                let mut h = Hive::try_new(limits).unwrap();
+                let slots: Vec<_> = (0..N as u32).map(|i| h.insert(i)).collect();
+                for &slot in slots.iter().step_by(2) {
+                    // SAFETY: Each pointer is erased exactly once.
+                    unsafe { h.erase(slot) };
+                }
+                h
+            },
+            |h| {
+                for i in 0..N.div_ceil(2) {
+                    h.insert(i as u32);
+                }
+                black_box(&*h);
+            },
+            BatchSize::LargeInput,
+        );
+    });
+    group.finish();
+}
+
 fn bench_pointer_access(c: &mut Criterion) {
     let mut hive = Hive::with_capacity(LARGE_N);
     let ptrs: Vec<*const u64> = (0..LARGE_N as u64).map(|i| hive.insert(i)).collect();
@@ -432,6 +520,7 @@ criterion_group! {
         bench_iteration,
         bench_erase_reinsert,
         bench_mixed_stable_reference,
-        bench_pointer_access
+        bench_pointer_access,
+        bench_group_layout
 }
 criterion_main!(benches);

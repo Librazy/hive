@@ -4,10 +4,6 @@ use crate::allocator::Allocator;
 use crate::group::Group;
 use core::ptr::NonNull;
 
-unsafe fn slot_addr(element_base: *mut u8, slot_size: usize, index: u16) -> *mut u8 {
-    unsafe { element_base.add(index as usize * slot_size) }
-}
-
 pub(crate) unsafe fn head_next<T, A: Allocator>(group: NonNull<Group<T, A>>) -> u16 {
     let gp = group.as_ptr();
     let index = (*gp).free_list_head;
@@ -21,7 +17,10 @@ unsafe fn link_addr<T, A: Allocator>(
     slot: usize,
 ) -> *mut u8 {
     let gp = group.as_ptr();
-    slot_addr((*gp).elements_base(), (*gp).slot_size, index).add(slot * Group::<T, A>::index_size())
+    (*gp)
+        .element_ptr_mut(index)
+        .cast::<u8>()
+        .add(slot * Group::<T, A>::index_size())
 }
 
 unsafe fn read_prev<T, A: Allocator>(group: NonNull<Group<T, A>>, index: u16) -> u16 {
