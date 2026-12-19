@@ -12,7 +12,7 @@
 
 use crate::allocator::Allocator;
 use crate::group::Group;
-use crate::skipfield::Cursor;
+use crate::skipfield::{fold_skipfield, Cursor};
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::mem::needs_drop;
@@ -155,64 +155,9 @@ unsafe fn fold_blocks<T, A: Allocator, B, E>(
                 acc = visit_slot(acc, index)?;
             }
         } else {
-            let mut index = start;
-            // With more than one in eight slots missing, the extra work on
-            // mixed words can cost more than following the skipfield directly.
-            if group.constructed - group.active_count <= group.constructed / 8 {
-                let entry_size = Group::<T, A>::index_size();
-                let entries_per_word = core::mem::size_of::<u64>() / entry_size;
-                let entry_bits = entry_size as u32 * u8::BITS;
-                let low_bits = if entry_size == 1 {
-                    0x7f7f_7f7f_7f7f_7f7f
-                } else {
-                    0x7fff_7fff_7fff_7fff
-                };
-                let high_bits = !low_bits;
-
-                while index + entries_per_word <= end {
-                    // The word is within the initialized skipfield. Little-endian
-                    // order puts lower slot indices in the low bits. The byte
-                    // order within a u16 entry does not affect whether it is zero.
-                    let word = u64::from_le(
-                        group
-                            .skipfield_ptr()
-                            .add(index * entry_size)
-                            .cast::<u64>()
-                            .read_unaligned(),
-                    );
-                    if word == 0 {
-                        let word_end = index + entries_per_word;
-                        for slot in index..word_end {
-                            acc = visit_slot(acc, slot)?;
-                        }
-                        index = word_end;
-                    } else {
-                        // Adding the low bits sets each nonzero entry's high bit
-                        // unless it was already set. Masking prevents inter-entry carry.
-                        let mut live = !(((word & low_bits) + low_bits) | word) & high_bits;
-                        // This word starts on a live slot, so there is at least one set bit.
-                        let last_live = (u64::BITS - 1 - live.leading_zeros()) / entry_bits;
-                        while live != 0 {
-                            let offset = live.trailing_zeros() / entry_bits;
-                            acc = visit_slot(acc, index + offset as usize)?;
-                            live &= live - 1;
-                        }
-                        index += last_live as usize + 1;
-                    }
-
-                    // Just past a live slot is another live slot, the start of
-                    // an erased run, or the block sentinel. Jump over any run,
-                    // including one that extends beyond the loaded word.
-                    index += group.skipfield_at(index) as usize;
-                }
-            }
-
-            while index < end {
-                acc = visit_slot(acc, index)?;
-                index += 1;
-                // The skipfield has a sentinel at the block's capacity.
-                index += group.skipfield_at(index) as usize;
-            }
+            // At higher erasure densities, mixed words can cost more than skipfield jumps.
+            let scan_words = group.constructed - group.active_count <= group.constructed / 8;
+            acc = fold_skipfield(group, start, end, scan_words, acc, visit_slot)?;
         }
     }
     ControlFlow::Continue(acc)

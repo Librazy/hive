@@ -428,6 +428,59 @@ fn bench_clear(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_clear_skipfield_scan(c: &mut Criterion) {
+    const SLOTS: u32 = 65_519;
+
+    #[repr(transparent)]
+    struct WithDrop<T: Copy>(T);
+
+    impl<T: Copy> Drop for WithDrop<T> {
+        fn drop(&mut self) {
+            black_box(self.0);
+        }
+    }
+
+    fn bench_type<T: Copy>(
+        group: &mut BenchmarkGroup<'_, WallTime>,
+        element: &str,
+        capacity: u16,
+        make: impl Fn(u32) -> T,
+    ) {
+        for (layout, stride) in [
+            ("dense", 0),
+            ("erased_1_in_32", 32),
+            ("erased_1_in_16", 16),
+            ("erased_1_in_8", 8),
+            ("erased_1_in_4", 4),
+        ] {
+            group.bench_function(BenchmarkId::new(element, layout), |b| {
+                b.iter_batched_ref(
+                    || {
+                        let limits = BlockCapacityLimits::new(capacity, capacity);
+                        let mut hive = Hive::try_new(limits).unwrap();
+                        hive.extend((0..SLOTS).map(|i| WithDrop(make(i))));
+                        if stride != 0 {
+                            let mut index = 0;
+                            hive.retain(|_| {
+                                index += 1;
+                                index % stride != 0
+                            });
+                        }
+                        hive
+                    },
+                    Hive::clear,
+                    BatchSize::NumIterations(16),
+                );
+            });
+        }
+    }
+
+    let mut group = c.benchmark_group("hive_clear_skipfield_scan");
+    bench_type(&mut group, "u8", 240, |i| i as u8);
+    bench_type(&mut group, "u32", 4096, |i| i);
+    group.finish();
+}
+
 fn bench_iterator_jumps(c: &mut Criterion) {
     const N: usize = 262_144;
     let mut group = c.benchmark_group("hive_iterator_jumps");
@@ -1086,6 +1139,7 @@ criterion_group! {
         bench_hive_huge_insertion_paths,
         bench_iteration,
         bench_clear,
+        bench_clear_skipfield_scan,
         bench_hive_drop,
         bench_hive_for_each,
         bench_hive_folds,

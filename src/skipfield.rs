@@ -2,7 +2,83 @@
 
 use crate::allocator::Allocator;
 use crate::group::Group;
+use core::ops::ControlFlow;
 use core::ptr::NonNull;
+
+/// Visits live indices in slot order, stopping on `Break`.
+/// Use word scanning for lightly fragmented groups.
+///
+/// # Safety
+///
+/// The starting index must be a live slot or equal to `end`, and `end` must not exceed
+/// the constructed boundary. The visitor must leave the group's skipfield and
+/// metadata intact for the duration of the scan.
+#[inline]
+pub(crate) unsafe fn fold_skipfield<T, A: Allocator, B, E>(
+    group: &Group<T, A>,
+    mut index: usize,
+    end: usize,
+    scan_words: bool,
+    mut acc: B,
+    mut visit_slot: impl FnMut(B, usize) -> ControlFlow<E, B>,
+) -> ControlFlow<E, B> {
+    if scan_words {
+        let entry_size = Group::<T, A>::index_size();
+        let entries_per_word = core::mem::size_of::<u64>() / entry_size;
+        let entry_bits = entry_size as u32 * u8::BITS;
+        let low_bits = if entry_size == 1 {
+            0x7f7f_7f7f_7f7f_7f7f
+        } else {
+            0x7fff_7fff_7fff_7fff
+        };
+        let high_bits = !low_bits;
+
+        while index + entries_per_word <= end {
+            // The word is within the initialized skipfield. Little-endian
+            // order puts lower slot indices in the low bits. The byte
+            // order within a u16 entry does not affect whether it is zero.
+            let word = u64::from_le(
+                group
+                    .skipfield_ptr()
+                    .add(index * entry_size)
+                    .cast::<u64>()
+                    .read_unaligned(),
+            );
+            if word == 0 {
+                let word_end = index + entries_per_word;
+                for slot in index..word_end {
+                    acc = visit_slot(acc, slot)?;
+                }
+                index = word_end;
+            } else {
+                // Adding the low bits sets each nonzero entry's high bit
+                // unless it was already set. Masking prevents inter-entry carry.
+                let mut live = !(((word & low_bits) + low_bits) | word) & high_bits;
+                // This word starts on a live slot, so there is at least one set bit.
+                let last_live = (u64::BITS - 1 - live.leading_zeros()) / entry_bits;
+                while live != 0 {
+                    let offset = live.trailing_zeros() / entry_bits;
+                    acc = visit_slot(acc, index + offset as usize)?;
+                    live &= live - 1;
+                }
+                index += last_live as usize + 1;
+            }
+
+            // Just past a live slot is another live slot, the start of
+            // an erased run, or the block sentinel. Jump over any run,
+            // including one that extends beyond the loaded word.
+            index += group.skipfield_at(index) as usize;
+        }
+    }
+
+    while index < end {
+        acc = visit_slot(acc, index)?;
+        index += 1;
+        // The skipfield has a sentinel at the block's capacity.
+        index += group.skipfield_at(index) as usize;
+    }
+    ControlFlow::Continue(acc)
+}
 
 pub(crate) struct Cursor<T, A: Allocator> {
     pub group: Option<NonNull<Group<T, A>>>,
