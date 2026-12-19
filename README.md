@@ -64,7 +64,8 @@ See the [examples](./examples/) directory for more complete usage, including an 
 - **In-place construction** — `insert_with_uninit` and `insert_with_uninit_mut` using `MaybeUninit`.
 - **Erased-slot reuse** — pointers to erased elements become pointers to newly inserted elements.
 - **Bulk operations** — `insert_many`, `assign`, `assign_from_iter`, `Extend`, `FromIterator`.
-- **Retain and deduplicate** — `retain`, `sort`, `sort_by`, `unique`, `unique_by`.
+- **Stable sorting** — `sort` and `sort_by` keep occupied slot addresses stable while rearranging their values. A `sort_by` comparator should access elements through its arguments, which may refer to temporary scratch storage.
+- **Retain and deduplicate** — `retain`, `unique`, `unique_by`.
 - **Group splice** — `splice` transfers compatible source blocks without moving elements.
 - **Capacity management** — `reserve`, `trim_capacity`, `trim_capacity_to`, `shrink_to_fit`.
 - **Block limits** — configure minimum and maximum block sizes via `BlockCapacityLimits`; reshape at runtime.
