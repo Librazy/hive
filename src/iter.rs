@@ -16,6 +16,9 @@ use crate::skipfield::Cursor;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::mem::needs_drop;
+use core::ops::ControlFlow;
+#[cfg(all(hive_optimized_traversal, not(doc)))]
+use core::ops::Try;
 use core::ptr::NonNull;
 
 // Both cursors point to live slots while remaining is nonzero. Each step
@@ -69,6 +72,199 @@ macro_rules! impl_nth {
     };
 }
 
+// Keep the scan position local to a block. Commit it even if the callback
+// panics, so a consuming iterator still drops exactly its unvisited elements.
+struct BlockProgress<'a, T, A: Allocator> {
+    front: &'a mut Cursor<T, A>,
+    remaining: &'a mut usize,
+    last_index: usize,
+    visited: usize,
+}
+
+impl<T, A: Allocator> Drop for BlockProgress<'_, T, A> {
+    fn drop(&mut self) {
+        *self.remaining -= self.visited;
+        if *self.remaining != 0 && self.visited != 0 {
+            unsafe {
+                let last = Cursor::at(self.front.group.unwrap(), self.last_index);
+                *self.front = last.advance_forward();
+            }
+        }
+    }
+}
+
+/// Visits the live slots between the iterator's inclusive front and back.
+///
+/// The cursors and remaining count must describe a valid iterator range.
+/// The callback gets each slot once and must preserve the block metadata.
+/// With tracking disabled the caller must discard the iterator without
+/// accessing the remaining slots, even on unwind.
+#[inline]
+unsafe fn fold_blocks<T, A: Allocator, B, E>(
+    front: &mut Cursor<T, A>,
+    back: Cursor<T, A>,
+    remaining: &mut usize,
+    track: bool,
+    mut acc: B,
+    mut visit: impl FnMut(B, *mut T) -> ControlFlow<E, B>,
+) -> ControlFlow<E, B> {
+    while *remaining != 0 {
+        let group = front.group.unwrap().as_ref();
+        let start = front.index;
+        let end = if front.group == back.group {
+            back.index + 1
+        } else {
+            group.constructed as usize
+        };
+        // A dense run has a constant stride, including for padded and
+        // zero-sized values. Keep the by-value loop free of cursor updates.
+        if !track && group.active_count == group.constructed {
+            let base = front.element.cast_mut().cast::<u8>();
+            for offset in 0..end - start {
+                acc = visit(acc, base.add(offset * Group::<T, A>::SLOT_SIZE).cast())?;
+            }
+            *remaining -= end - start;
+            if *remaining != 0 {
+                let next = group.next.unwrap();
+                *front = Cursor::at(next, next.as_ref().skipfield_at(0) as usize);
+            }
+            continue;
+        }
+
+        let mut progress = BlockProgress {
+            front,
+            remaining,
+            last_index: start,
+            visited: 0,
+        };
+        let mut visit_slot = |acc, index: usize| {
+            progress.last_index = index;
+            progress.visited += 1;
+            visit(acc, group.element_ptr_mut(index as u16))
+        };
+
+        if group.free_list_head == Group::<T, A>::none_index() {
+            for index in start..end {
+                acc = visit_slot(acc, index)?;
+            }
+        } else {
+            let mut index = start;
+            // With more than one in eight slots missing, the extra work on
+            // mixed words can cost more than following the skipfield directly.
+            if group.constructed - group.active_count <= group.constructed / 8 {
+                let entry_size = Group::<T, A>::index_size();
+                let entries_per_word = core::mem::size_of::<u64>() / entry_size;
+                let entry_bits = entry_size as u32 * u8::BITS;
+                let low_bits = if entry_size == 1 {
+                    0x7f7f_7f7f_7f7f_7f7f
+                } else {
+                    0x7fff_7fff_7fff_7fff
+                };
+                let high_bits = !low_bits;
+
+                while index + entries_per_word <= end {
+                    // The word is within the initialized skipfield. Little-endian
+                    // order puts lower slot indices in the low bits. The byte
+                    // order within a u16 entry does not affect whether it is zero.
+                    let word = u64::from_le(
+                        group
+                            .skipfield_ptr()
+                            .add(index * entry_size)
+                            .cast::<u64>()
+                            .read_unaligned(),
+                    );
+                    if word == 0 {
+                        let word_end = index + entries_per_word;
+                        for slot in index..word_end {
+                            acc = visit_slot(acc, slot)?;
+                        }
+                        index = word_end;
+                    } else {
+                        // Adding the low bits sets each nonzero entry's high bit
+                        // unless it was already set. Masking prevents inter-entry carry.
+                        let mut live = !(((word & low_bits) + low_bits) | word) & high_bits;
+                        // This word starts on a live slot, so there is at least one set bit.
+                        let last_live = (u64::BITS - 1 - live.leading_zeros()) / entry_bits;
+                        while live != 0 {
+                            let offset = live.trailing_zeros() / entry_bits;
+                            acc = visit_slot(acc, index + offset as usize)?;
+                            live &= live - 1;
+                        }
+                        index += last_live as usize + 1;
+                    }
+
+                    // Just past a live slot is another live slot, the start of
+                    // an erased run, or the block sentinel. Jump over any run,
+                    // including one that extends beyond the loaded word.
+                    index += group.skipfield_at(index) as usize;
+                }
+            }
+
+            while index < end {
+                acc = visit_slot(acc, index)?;
+                index += 1;
+                // The skipfield has a sentinel at the block's capacity.
+                index += group.skipfield_at(index) as usize;
+            }
+        }
+    }
+    ControlFlow::Continue(acc)
+}
+
+macro_rules! impl_traversal {
+    (|$slot:ident| $item:expr) => {
+        #[inline]
+        fn fold<B, F>(mut self, init: B, mut f: F) -> B
+        where
+            F: FnMut(B, Self::Item) -> B,
+        {
+            // SAFETY: The iterator owns access to the remaining slots. Only
+            // an owning iterator with drop glue needs its position on unwind.
+            let result = unsafe {
+                fold_blocks(
+                    &mut self.front,
+                    self.back,
+                    &mut self.remaining,
+                    needs_drop::<Self::Item>(),
+                    init,
+                    |acc, $slot| {
+                        ControlFlow::<core::convert::Infallible, _>::Continue(f(acc, $item))
+                    },
+                )
+            };
+            match result {
+                ControlFlow::Continue(acc) => acc,
+                ControlFlow::Break(never) => match never {},
+            }
+        }
+
+        #[cfg(all(hive_optimized_traversal, not(doc)))]
+        #[inline]
+        fn try_fold<B, F, R>(&mut self, init: B, mut f: F) -> R
+        where
+            F: FnMut(B, Self::Item) -> R,
+            R: Try<Output = B>,
+        {
+            // SAFETY: Record each slot before invoking user code so the
+            // iterator can resume after a short circuit or panic.
+            let result = unsafe {
+                fold_blocks(
+                    &mut self.front,
+                    self.back,
+                    &mut self.remaining,
+                    true,
+                    init,
+                    |acc, $slot| f(acc, $item).branch(),
+                )
+            };
+            match result {
+                ControlFlow::Continue(acc) => R::from_output(acc),
+                ControlFlow::Break(residual) => R::from_residual(residual),
+            }
+        }
+    };
+}
+
 /// A shared iterator over the elements of a [`Hive`](crate::Hive).
 ///
 /// Yields `&T` in insertion order (left-to-right across blocks). The iterator
@@ -111,6 +307,8 @@ impl<'a, T, A: Allocator> Iterator for Iter<'a, T, A> {
     fn count(self) -> usize {
         self.remaining
     }
+
+    impl_traversal!(|slot| &*slot);
 }
 
 impl<'a, T, A: Allocator> DoubleEndedIterator for Iter<'a, T, A> {
@@ -164,6 +362,8 @@ impl<'a, T, A: Allocator> Iterator for IterMut<'a, T, A> {
     fn count(self) -> usize {
         self.remaining
     }
+
+    impl_traversal!(|slot| &mut *slot);
 }
 
 impl<'a, T, A: Allocator> DoubleEndedIterator for IterMut<'a, T, A> {
@@ -231,6 +431,8 @@ impl<T, A: Allocator> Iterator for IntoIter<T, A> {
     fn count(self) -> usize {
         self.remaining
     }
+
+    impl_traversal!(|slot| slot.read());
 }
 
 impl<T, A: Allocator> DoubleEndedIterator for IntoIter<T, A> {

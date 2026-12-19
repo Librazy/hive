@@ -47,9 +47,11 @@
 //!
 //! # Toolchain support
 //!
-//! Default builds work on stable Rust. The `allocator_api` feature requires a
-//! nightly Rust toolchain because it enables Rust's unstable `Allocator` trait
-//! for custom allocator support.
+//! Default builds work on stable Rust. The `allocator_api` feature requires
+//! nightly for custom allocator support. Hive uses block-wise traversal for
+//! `Iterator::fold` and `Iterator::for_each` on stable Rust. It also specializes
+//! `Iterator::try_fold` and `Iterator::try_for_each` when the compiler supports
+//! overriding `try_fold` with the `Try` trait.
 //!
 //! # Object pools
 //!
@@ -60,6 +62,8 @@
 
 #![no_std]
 #![cfg_attr(feature = "allocator_api", feature(allocator_api))]
+// The traversal probe uses rustc flags, while Rustdoc receives its own flags.
+#![cfg_attr(all(hive_try_trait_v2, not(doc)), feature(try_trait_v2))]
 
 #[cfg(feature = "std")]
 extern crate std;
