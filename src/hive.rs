@@ -2338,14 +2338,38 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 
         v.sort_by(|a, b| unsafe { compare(&*a.0, &*b.0) });
 
-        for i in 0..count {
-            let current = i;
-            while v[current].1 != current {
-                let source = v[current].1;
-                unsafe {
-                    core::ptr::swap(v[current].0, v[source].0);
+        let Some(first_cycle) = v
+            .iter()
+            .enumerate()
+            .position(|(index, entry)| index != entry.1)
+        else {
+            return;
+        };
+        // Allocate one aligned slot before moving any values. This keeps the
+        // stack frame independent of T's size and avoids scratch for an identity
+        // permutation.
+        let mut temp = alloc::boxed::Box::<T>::new_uninit();
+        let scratch = temp.as_mut_ptr();
+        for index in first_cycle..v.len() {
+            let (mut hole, mut source) = v[index];
+            if source == index {
+                continue;
+            }
+            v[index].1 = index;
+
+            // SAFETY: The original ordinals form a permutation and the pointers
+            // identify distinct live slots. Follow this cycle back to index,
+            // marking each visited entry as fixed. The unchecked accesses stay
+            // in bounds and avoid a panic path while a slot lacks a value.
+            unsafe {
+                core::ptr::copy_nonoverlapping(hole, scratch, 1);
+                while source != index {
+                    let entry = v.get_unchecked_mut(source);
+                    core::ptr::copy_nonoverlapping(entry.0, hole, 1);
+                    hole = entry.0;
+                    core::mem::swap(&mut entry.1, &mut source);
                 }
-                v.swap(current, source);
+                core::ptr::copy_nonoverlapping(scratch, hole, 1);
             }
         }
     }
