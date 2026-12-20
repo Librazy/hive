@@ -1,4 +1,5 @@
 use hive::{BlockCapacityLimits, Hive};
+use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
@@ -100,4 +101,91 @@ fn bulk_fills_zero_sized_slots() {
     h.extend(std::iter::repeat_n((), 241));
     assert_eq!(h.len(), 301);
     assert_eq!(h.iter().map(|_| 1).sum::<usize>(), 301);
+}
+
+#[test]
+fn assign_matches_scalar_with_fragmented_input() {
+    fn check<T: Clone + PartialEq>(old: T, new: T) {
+        let fragmented = || {
+            let mut hive = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
+            hive.extend(std::iter::repeat_with(|| old.clone()).take(36));
+            let mut index = 0;
+            hive.retain(|_| {
+                let keep = matches!(index, 1 | 3 | 19 | 22 | 32 | 35);
+                index += 1;
+                keep
+            });
+            hive
+        };
+
+        for len in [0, 3, 6, 8, 9, 36, 40, 41, 65] {
+            let mut bulk = fragmented();
+            let mut scalar = fragmented();
+            bulk.assign(len, new.clone());
+            scalar.clear();
+            scalar.reserve(len);
+            for _ in 0..len {
+                scalar.insert(new.clone());
+            }
+
+            assert_eq!(bulk.capacity(), scalar.capacity());
+            assert_eq!(bulk.len(), len);
+            assert!(bulk.iter().eq(scalar.iter()));
+            assert!(bulk.iter().rev().eq(scalar.iter().rev()));
+        }
+    }
+
+    check(1u8, 2u8);
+    check((), ());
+}
+
+#[test]
+fn assign_clones_each_value_and_keeps_only_the_initialized_prefix_on_panic() {
+    struct Item {
+        clones: Rc<Cell<usize>>,
+        panic_at: usize,
+        ordinal: usize,
+    }
+
+    impl Clone for Item {
+        fn clone(&self) -> Self {
+            let ordinal = self.clones.get() + 1;
+            self.clones.set(ordinal);
+            assert_ne!(ordinal, self.panic_at, "clone panicked");
+            Self {
+                clones: self.clones.clone(),
+                panic_at: self.panic_at,
+                ordinal,
+            }
+        }
+    }
+
+    for len in [0, 17] {
+        for panic_at in 1..=len + 1 {
+            let clones = Rc::new(Cell::new(0));
+            let item = || Item {
+                clones: clones.clone(),
+                panic_at,
+                ordinal: 0,
+            };
+            let mut hive = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
+            hive.extend(std::iter::repeat_with(item).take(11));
+            let result = catch_unwind(AssertUnwindSafe(|| hive.assign(len, item())));
+
+            let initialized = len.min(panic_at - 1);
+            assert_eq!(result.is_err(), panic_at <= len);
+            assert_eq!(clones.get(), len.min(panic_at));
+            assert_eq!(hive.len(), initialized);
+            assert!(hive.iter().map(|item| item.ordinal).eq(1..=initialized));
+            assert_eq!(Rc::strong_count(&clones), initialized + 1);
+
+            hive.insert(item());
+            assert!(hive
+                .iter()
+                .map(|item| item.ordinal)
+                .eq((1..=initialized).chain([0])));
+            drop(hive);
+            assert_eq!(Rc::strong_count(&clones), 1);
+        }
+    }
 }
