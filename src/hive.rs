@@ -2291,13 +2291,27 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
 
         let mut v: alloc::vec::Vec<(*mut T, usize)> = alloc::vec::Vec::with_capacity(count);
-        unsafe {
-            let mut cur = self.begin;
-            for i in 0..count {
-                v.push((cur.element.cast_mut(), i));
-                if i + 1 < count {
-                    cur = cur.advance_forward();
+        let mut current = self.head;
+        while let Some(group) = current {
+            // SAFETY: Active groups remain allocated during sorting. The
+            // dense range and the skipfield jumps visit only live slots.
+            unsafe {
+                let g = group.as_ref();
+                if g.active_count == g.constructed {
+                    let first = v.len();
+                    v.extend(
+                        (0..g.active_count)
+                            .map(|index| (g.element_ptr_mut(index), first + usize::from(index))),
+                    );
+                } else {
+                    let mut index = 0;
+                    for _ in 0..g.active_count {
+                        index += g.skipfield_at(index) as usize;
+                        v.push((g.element_ptr_mut(index as u16), v.len()));
+                        index += 1;
+                    }
                 }
+                current = g.next;
             }
         }
 
