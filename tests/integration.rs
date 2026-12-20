@@ -2004,3 +2004,50 @@ fn test_reuse_pointer_set_after_fragmented_erases() {
 
     assert_eq!(reused, expected);
 }
+
+#[test]
+fn retain_detaches_whole_groups_with_holes_and_a_partial_tail() {
+    fn check<T: From<u8> + Into<u32> + Copy>(stride: usize) {
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+        let slots: Vec<_> = (0..23u8).map(|i| hive.insert(T::from(i))).collect();
+        for i in [1, 5, 9, 13, 17, 21] {
+            // Each pointer designates a distinct live slot.
+            unsafe { hive.erase(slots[i]) };
+        }
+        let kept: Vec<_> = (0..23)
+            .filter(|i| i / 4 % stride == 0 && i % 4 != 1)
+            .collect();
+        hive.retain(|&x| (x.into() as usize / 4).is_multiple_of(stride));
+        assert!(hive
+            .iter()
+            .map(|&x| x.into() as usize)
+            .eq(kept.iter().copied()));
+
+        let refilled = hive.insert(T::from(99));
+        hive.trim_capacity();
+        let value: u32 = (*unsafe { hive.get(refilled) }.unwrap()).into();
+        assert_eq!(value, 99);
+        for i in kept {
+            let value = unsafe { hive.get(slots[i]) }.unwrap();
+            assert!(core::ptr::eq(value, slots[i]));
+            assert_eq!((*value).into(), i as u32);
+        }
+    }
+
+    for stride in [2, 3] {
+        check::<u8>(stride);
+        check::<u32>(stride);
+    }
+}
+
+#[test]
+fn unique_removes_duplicate_runs_spanning_multiple_groups() {
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+    let slots: Vec<_> = (0..31u8).map(|i| hive.insert(i / 12)).collect();
+    assert_eq!(hive.unique(), 28);
+    assert!(hive.iter().copied().eq([0, 1, 2]));
+    assert!(hive
+        .iter()
+        .zip([slots[0], slots[12], slots[24]])
+        .all(|(value, ptr)| core::ptr::eq(value, ptr)));
+}

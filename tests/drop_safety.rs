@@ -350,3 +350,68 @@ fn sync_pool_destructor_can_reenter_and_unwind() {
     assert!(pool.is_empty());
     drop(pool.insert(Reentrant(None)));
 }
+
+#[test]
+fn retain_and_unique_by_preserve_panic_semantics_across_groups() {
+    const PANIC: &str = "test panic";
+    struct Tracked<'a> {
+        id: u32,
+        drops: &'a RefCell<Vec<u32>>,
+        panic_on_drop: &'a Cell<bool>,
+    }
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            self.drops.borrow_mut().push(self.id);
+            if self.id == 8 && self.panic_on_drop.replace(false) {
+                std::panic::panic_any(PANIC);
+            }
+        }
+    }
+
+    for unique in [false, true] {
+        let drops = RefCell::new(Vec::new());
+        let panic_on_drop = Cell::new(false);
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+        let slots: Vec<_> = (0..18)
+            .map(|id| {
+                hive.insert(Tracked {
+                    id,
+                    drops: &drops,
+                    panic_on_drop: &panic_on_drop,
+                })
+            })
+            .collect();
+        let filter = |hive: &mut Hive<Tracked<'_>>, panic_on_predicate| {
+            let keep = |id| {
+                if panic_on_predicate && id == 10 {
+                    std::panic::panic_any(PANIC);
+                }
+                id == 0 || id >= 16
+            };
+            if unique {
+                hive.unique_by(|_, b| !keep(b.id));
+            } else {
+                hive.retain(|x| keep(x.id));
+            }
+        };
+
+        let result = catch_unwind(AssertUnwindSafe(|| filter(&mut hive, true)));
+        assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&PANIC));
+        assert!(drops.borrow().is_empty());
+        assert!(hive.iter().map(|x| x.id).eq(0..18));
+
+        panic_on_drop.set(true);
+        let result = catch_unwind(AssertUnwindSafe(|| filter(&mut hive, false)));
+        assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&PANIC));
+        assert!(drops.borrow().iter().copied().eq(1..=8));
+        assert!(hive.iter().map(|x| x.id).eq([0].into_iter().chain(9..18)));
+
+        for id in [0, 9, 17] {
+            assert_eq!(unsafe { hive.get(slots[id]) }.unwrap().id, id as u32);
+        }
+        hive.trim_capacity();
+        drop(hive);
+        drops.borrow_mut().sort_unstable();
+        assert!(drops.borrow().iter().copied().eq(0..18));
+    }
+}
