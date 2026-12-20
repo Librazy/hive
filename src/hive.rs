@@ -33,7 +33,7 @@ use pin_init::{Init, PinUninit};
 
 use crate::free_list;
 use crate::group::Group;
-use crate::iter::{IntoIter, Iter, IterMut};
+use crate::iter::{drop_elements_and_groups, IntoIter, Iter, IterMut};
 use crate::skipfield::Cursor;
 
 const DEFAULT_MAX_BLOCK_CAPACITY: u16 = 8192;
@@ -2366,34 +2366,9 @@ impl<'a, T: Copy + 'a, A: Allocator + Clone> Extend<&'a T> for Hive<T, A> {
 
 impl<T, A: Allocator> Drop for Hive<T, A> {
     fn drop(&mut self) {
-        let count = self.len;
-        if count > 0 && needs_drop::<T>() {
-            unsafe {
-                let mut cur = self.begin;
-                for i in 0..count {
-                    cur.element.cast_mut().drop_in_place();
-                    if i + 1 < count {
-                        cur = cur.advance_forward();
-                    }
-                }
-            }
-        }
-        let mut g = self.head;
-        while let Some(group) = g {
-            unsafe {
-                let next = (*group.as_ptr()).next;
-                Group::deallocate_group(group);
-                g = next;
-            }
-        }
-        let mut g = self.reserved_groups;
-        while let Some(group) = g {
-            unsafe {
-                let next = (*group.as_ptr()).next;
-                Group::deallocate_group(group);
-                g = next;
-            }
-        }
+        // SAFETY: begin and len describe the entire live range. This hive
+        // owns both group lists and keeps its allocator alive through cleanup.
+        unsafe { drop_elements_and_groups(self.begin, self.len, self.head, self.reserved_groups) }
     }
 }
 

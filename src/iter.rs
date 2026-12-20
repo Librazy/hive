@@ -447,26 +447,75 @@ impl<T, A: Allocator> FusedIterator for IntoIter<T, A> {}
 
 impl<T, A: Allocator> Drop for IntoIter<T, A> {
     fn drop(&mut self) {
-        if needs_drop::<T>() {
-            while self.next().is_some() {}
+        // SAFETY: front and remaining describe the live range, even after
+        // consuming values from both ends. This iterator owns both lists.
+        unsafe {
+            drop_elements_and_groups(self.front, self.remaining, self.head, self.reserved_groups)
         }
+    }
+}
 
-        let mut g = self.head;
-        while let Some(group) = g {
-            unsafe {
-                let next = group.as_ref().next;
-                Group::deallocate_group(group);
-                g = next;
-            }
-        }
+struct DropGuard<T, A: Allocator> {
+    front: Cursor<T, A>,
+    remaining: usize,
+    head: Option<NonNull<Group<T, A>>>,
+    reserved: Option<NonNull<Group<T, A>>>,
+}
 
-        let mut g = self.reserved_groups;
-        while let Some(group) = g {
+impl<T, A: Allocator> DropGuard<T, A> {
+    fn drop_remaining(&mut self) {
+        while self.remaining != 0 {
+            let element = self.front.element.cast_mut();
+            self.remaining -= 1;
+            // SAFETY: A nonempty suffix has a live successor. Save progress
+            // before invoking the destructor so unwind resumes there.
             unsafe {
-                let next = group.as_ref().next;
-                Group::deallocate_group(group);
-                g = next;
+                if self.remaining != 0 {
+                    self.front = self.front.advance_forward();
+                }
+                element.drop_in_place();
             }
         }
     }
+}
+
+impl<T, A: Allocator> Drop for DropGuard<T, A> {
+    fn drop(&mut self) {
+        // Normally exhausted by the caller. If a destructor panicked, finish
+        // the remaining suffix while both group lists are still allocated.
+        self.drop_remaining();
+        for mut current in [self.head, self.reserved] {
+            while let Some(group) = current {
+                // SAFETY: The guard owns both lists. Read the link before
+                // freeing the group, and release each group exactly once.
+                unsafe {
+                    current = group.as_ref().next;
+                    Group::deallocate_group(group);
+                }
+            }
+        }
+    }
+}
+
+/// Drops the owned live range and releases both group lists.
+///
+/// # Safety
+/// The caller must exclusively own the disjoint group lists and keep the
+/// allocator alive through cleanup. If remaining is nonzero, front and the
+/// next remaining - 1 live slots must contain initialized, owned values.
+/// Neither the values nor the groups may be accessed again after this call,
+/// including on unwind.
+pub(crate) unsafe fn drop_elements_and_groups<T, A: Allocator>(
+    front: Cursor<T, A>,
+    remaining: usize,
+    head: Option<NonNull<Group<T, A>>>,
+    reserved: Option<NonNull<Group<T, A>>>,
+) {
+    let mut guard = DropGuard {
+        front,
+        remaining: if needs_drop::<T>() { remaining } else { 0 },
+        head,
+        reserved,
+    };
+    guard.drop_remaining();
 }
