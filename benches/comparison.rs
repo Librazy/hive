@@ -576,6 +576,77 @@ fn bench_hive_folds(c: &mut Criterion) {
     group.finish();
 }
 
+struct ErasureValue(usize);
+
+impl Drop for ErasureValue {
+    fn drop(&mut self) {
+        black_box(self.0);
+    }
+}
+
+fn bench_erasure_shapes<T>(
+    group: &mut BenchmarkGroup<'_, WallTime>,
+    capacity: u16,
+    count: usize,
+    kind: &str,
+    make: impl Fn(usize) -> T,
+    value: impl Fn(&T) -> usize,
+) {
+    let width = usize::from(capacity);
+    let limits = BlockCapacityLimits::new(capacity, capacity);
+    let size = format!("{kind}/{capacity}_slots/{count}");
+    group.throughput(Throughput::Elements(count as u64));
+    for (name, parameter) in [
+        ("all", 0),
+        ("whole_groups", width),
+        ("fragmented_groups", width),
+        ("one_survivor_per_group", width),
+        ("sparse", 32),
+        ("alternating", 2),
+        ("runs", 2),
+        ("runs", 4),
+        ("runs", 8),
+        ("runs", 16),
+        ("runs", 64),
+        ("unique", 2),
+        ("unique", 8),
+        ("unique", 64),
+    ] {
+        group.bench_function(
+            BenchmarkId::new(format!("{name}_{parameter}"), &size),
+            |b| {
+                b.iter_batched_ref(
+                    || {
+                        let mut hive = Hive::try_new(limits).unwrap();
+                        hive.extend((0..count).map(&make));
+                        if name == "fragmented_groups" {
+                            hive.retain(|item| value(item) % 4 != 1);
+                        }
+                        hive
+                    },
+                    |h| match name {
+                        "all" => h.retain(|_| false),
+                        "whole_groups" | "fragmented_groups" => {
+                            h.retain(|item| (value(item) / width).is_multiple_of(2));
+                        }
+                        "unique" => {
+                            black_box(
+                                h.unique_by(|a, b| value(a) / parameter == value(b) / parameter),
+                            );
+                        }
+                        "runs" => h.retain(|item| (value(item) / parameter).is_multiple_of(2)),
+                        "one_survivor_per_group" => {
+                            h.retain(|item| value(item).is_multiple_of(width))
+                        }
+                        _ => h.retain(|item| !value(item).is_multiple_of(parameter)),
+                    },
+                    BatchSize::PerIteration,
+                );
+            },
+        );
+    }
+}
+
 fn bench_hive_erasure_scaling(c: &mut Criterion) {
     let mut group = c.benchmark_group("hive_erasure_scaling");
     let cases = [
@@ -684,6 +755,13 @@ fn bench_hive_erasure_scaling(c: &mut Criterion) {
                 });
             }
         }
+    }
+    for capacity in [4, 240, 4_096] {
+        let count = (65_536 / usize::from(capacity)) * usize::from(capacity);
+        bench_erasure_shapes(&mut group, capacity, count, "plain", |i| i, |i| *i);
+        bench_erasure_shapes(&mut group, capacity, count, "drop", ErasureValue, |item| {
+            item.0
+        });
     }
     group.finish();
 }

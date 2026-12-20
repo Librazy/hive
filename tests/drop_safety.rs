@@ -415,3 +415,64 @@ fn retain_and_unique_by_preserve_panic_semantics_across_groups() {
         assert!(drops.borrow().iter().copied().eq(0..18));
     }
 }
+
+#[test]
+fn bulk_group_erasure_commits_only_the_visited_slots_on_panic() {
+    const PANIC: &str = "bulk erasure destructor panicked";
+
+    struct Tracked<'a> {
+        index: usize,
+        panic_at: usize,
+        log: &'a RefCell<Vec<usize>>,
+    }
+
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            self.log.borrow_mut().push(self.index);
+            if self.index == self.panic_at {
+                std::panic::panic_any(PANIC);
+            }
+        }
+    }
+
+    for holes in [&[][..], &[0, 3, 8, 10][..]] {
+        let live: Vec<_> = (0..14).filter(|i| !holes.contains(i)).collect();
+        // Remove the head and a later group, including the partial tail.
+        let keep = |i| (4..8).contains(&i);
+        let selected: Vec<_> = live.iter().copied().filter(|&i| !keep(i)).collect();
+        for (position, &panic_at) in selected.iter().enumerate() {
+            let log = RefCell::new(Vec::new());
+            let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+            hive.reserve(16);
+            let slots: Vec<_> = (0..14)
+                .map(|index| {
+                    hive.insert(Tracked {
+                        index,
+                        panic_at,
+                        log: &log,
+                    })
+                })
+                .collect();
+            for &i in holes {
+                // Each slot is live and erased once.
+                unsafe { hive.erase(slots[i]) };
+            }
+
+            let result = catch_unwind(AssertUnwindSafe(|| hive.retain(|v| keep(v.index))));
+            assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&PANIC));
+            let visited = &selected[..=position];
+            assert!(log
+                .borrow()
+                .iter()
+                .copied()
+                .eq(holes.iter().chain(visited).copied()));
+            let remaining = live.iter().copied().filter(|i| !visited.contains(i));
+            assert!(hive.iter().map(|v| v.index).eq(remaining.clone()));
+            assert!(hive.iter().rev().map(|v| v.index).eq(remaining.rev()));
+            hive.trim_capacity();
+            drop(hive);
+            log.borrow_mut().sort_unstable();
+            assert!(log.borrow().iter().copied().eq(0..14));
+        }
+    }
+}

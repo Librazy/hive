@@ -1427,6 +1427,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let (group, index) = self
             .find_occupied_slot(element_ptr)
             .expect("element is not live");
+        self.erase_slot(group, index, order);
+    }
+
+    unsafe fn erase_slot(&mut self, group: NonNull<Group<T, A>>, index: u16, order: EraseOrder) {
         // The lookup may have started with a pointer derived from a shared
         // reference. Use the group's writable pointer to run the destructor.
         let ptr = (*group.as_ptr()).element_ptr_mut(index);
@@ -1465,6 +1469,92 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         self.finish_erase(group, index, EraseOrder::Arbitrary);
     }
 
+    // Each pointer identifies a distinct live slot in traversal order.
+    unsafe fn erase_selected(&mut self, mut selected: &[*mut T]) {
+        while let Some(&ptr) = selected.first() {
+            let (group, index) = self.find_occupied_slot(ptr).expect("element is not live");
+            let gp = group.as_ptr();
+            let count = (*gp).active_count as usize;
+            // If the count-th selected pointer is still in this group, all
+            // of its live slots are selected, including across existing holes.
+            if selected.len() >= count && (*gp).contains_address(selected[count - 1].cast()) {
+                self.drop_selected(group, &selected[..count]);
+                self.len -= count;
+                // Keep the counts for Group::reset, as clear does.
+                self.finish_group_erase(group, EraseOrder::Forward);
+                selected = &selected[count..];
+            } else {
+                self.erase_slot(group, index, EraseOrder::Forward);
+                selected = &selected[1..];
+                while let Some(&ptr) = selected.first() {
+                    if !(*gp).contains_address(ptr.cast()) {
+                        break;
+                    }
+                    self.erase_slot(group, Self::selected_index(group, ptr), EraseOrder::Forward);
+                    selected = &selected[1..];
+                }
+            }
+        }
+    }
+
+    // The pointer belongs to a live slot in group. Derive writable pointers
+    // from the allocation when entering destructors.
+    unsafe fn selected_index(group: NonNull<Group<T, A>>, ptr: *mut T) -> u16 {
+        let offset = ptr.addr() - (*group.as_ptr()).elements_base().addr();
+        (offset / Group::<T, A>::SLOT_SIZE) as u16
+    }
+
+    // Drop values from one group. The caller commits erasure on success.
+    unsafe fn drop_selected(&mut self, group: NonNull<Group<T, A>>, slots: &[*mut T]) {
+        if !needs_drop::<T>() {
+            return;
+        }
+
+        struct DropProgress<'a, T, A: Allocator + Clone> {
+            hive: &'a mut Hive<T, A>,
+            group: NonNull<Group<T, A>>,
+            slots: &'a [*mut T],
+            visited: usize,
+        }
+
+        impl<T, A: Allocator + Clone> Drop for DropProgress<'_, T, A> {
+            fn drop(&mut self) {
+                for &ptr in &self.slots[..self.visited] {
+                    unsafe {
+                        let index = Hive::selected_index(self.group, ptr);
+                        self.hive
+                            .finish_erase(self.group, index, EraseOrder::Forward);
+                    }
+                }
+            }
+        }
+
+        let mut progress = DropProgress {
+            hive: self,
+            group,
+            slots,
+            visited: 0,
+        };
+        for &ptr in slots {
+            let index = Self::selected_index(group, ptr);
+            progress.visited += 1;
+            (*group.as_ptr()).element_ptr_mut(index).drop_in_place();
+        }
+        core::mem::forget(progress);
+    }
+
+    unsafe fn finish_group_erase(&mut self, group: NonNull<Group<T, A>>, order: EraseOrder) {
+        let was_begin_group = Some(group) == self.begin.group;
+        self.move_to_reserved_list(group, order);
+        if was_begin_group {
+            self.begin = if let Some(head) = self.head {
+                Cursor::at(head, (*head.as_ptr()).skipfield_at(0) as usize)
+            } else {
+                Cursor::null()
+            };
+        }
+    }
+
     unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16, order: EraseOrder) {
         let gp = group.as_ptr();
         self.len -= 1;
@@ -1481,19 +1571,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 self.add_to_erasures_list(group);
             }
         } else {
-            let begin = self.begin;
-            let was_begin_group = Some(group) == begin.group;
-            self.move_to_reserved_list(group, order);
-            if was_begin_group {
-                if self.len == 0 {
-                    self.begin = Cursor::null();
-                } else {
-                    let head = self.head.unwrap();
-                    let g = head.as_ref();
-                    let first = g.skipfield_at(0) as usize;
-                    self.begin = Cursor::at(head, first);
-                }
-            }
+            self.finish_group_erase(group, order);
         }
     }
 
@@ -1630,11 +1708,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 }
             }
         }
-        for ptr in to_erase {
-            unsafe {
-                self.erase_raw(ptr, EraseOrder::Forward);
-            }
-        }
+        unsafe { self.erase_selected(&to_erase) };
     }
 }
 
@@ -2064,11 +2138,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
 
         let removed = to_erase.len();
-        for ptr in to_erase {
-            unsafe {
-                self.erase_raw(ptr, EraseOrder::Forward);
-            }
-        }
+        unsafe { self.erase_selected(&to_erase) };
         removed
     }
 }
