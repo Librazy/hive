@@ -81,6 +81,14 @@ struct BlockProgress<'a, T, A: Allocator> {
     visited: usize,
 }
 
+impl<T, A: Allocator> BlockProgress<'_, T, A> {
+    #[inline]
+    fn record(&mut self, index: usize) {
+        self.last_index = index;
+        self.visited += 1;
+    }
+}
+
 impl<T, A: Allocator> Drop for BlockProgress<'_, T, A> {
     fn drop(&mut self) {
         *self.remaining -= self.visited;
@@ -138,8 +146,7 @@ unsafe fn fold_blocks<T, A: Allocator, B, E>(
             visited: 0,
         };
         let mut visit_slot = |acc, index: usize| {
-            progress.last_index = index;
-            progress.visited += 1;
+            progress.record(index);
             visit(acc, group.element_ptr_mut(index as u16))
         };
 
@@ -447,16 +454,23 @@ impl<T, A: Allocator> FusedIterator for IntoIter<T, A> {}
 
 impl<T, A: Allocator> Drop for IntoIter<T, A> {
     fn drop(&mut self) {
-        // SAFETY: front and remaining describe the live range, even after
+        // SAFETY: front, back and remaining describe the live range, even after
         // consuming values from both ends. This iterator owns both lists.
         unsafe {
-            drop_elements_and_groups(self.front, self.remaining, self.head, self.reserved_groups)
+            drop_elements_and_groups(
+                self.front,
+                self.back,
+                self.remaining,
+                self.head,
+                self.reserved_groups,
+            )
         }
     }
 }
 
 struct DropGuard<T, A: Allocator> {
     front: Cursor<T, A>,
+    back: Cursor<T, A>,
     remaining: usize,
     head: Option<NonNull<Group<T, A>>>,
     reserved: Option<NonNull<Group<T, A>>>,
@@ -465,15 +479,42 @@ struct DropGuard<T, A: Allocator> {
 impl<T, A: Allocator> DropGuard<T, A> {
     fn drop_remaining(&mut self) {
         while self.remaining != 0 {
-            let element = self.front.element.cast_mut();
-            self.remaining -= 1;
-            // SAFETY: A nonempty suffix has a live successor. Save progress
-            // before invoking the destructor so unwind resumes there.
+            let block = self.front.group.unwrap();
+            let start = self.front.index;
+            // SAFETY: The guard owns the blocks. The first slot is live and
+            // the bound excludes slots consumed from the back of IntoIter.
             unsafe {
-                if self.remaining != 0 {
-                    self.front = self.front.advance_forward();
+                let group = block.as_ref();
+                let end = if self.back.group == Some(block) {
+                    self.back.index + 1
+                } else {
+                    group.constructed as usize
+                };
+                let mut progress = BlockProgress {
+                    front: &mut self.front,
+                    remaining: &mut self.remaining,
+                    last_index: start,
+                    visited: 0,
+                };
+                // Record the slot before dropping it so the guard can resume
+                // at the next live slot during unwinding.
+                if group.active_count == group.constructed {
+                    let base = progress.front.element.cast_mut().cast::<u8>();
+                    for index in start..end {
+                        progress.record(index);
+                        base.add((index - start) * Group::<T, A>::SLOT_SIZE)
+                            .cast::<T>()
+                            .drop_in_place();
+                    }
+                } else {
+                    let mut index = start;
+                    while index < end {
+                        progress.record(index);
+                        group.element_ptr_mut(index as u16).drop_in_place();
+                        index += 1;
+                        index += group.skipfield_at(index) as usize;
+                    }
                 }
-                element.drop_in_place();
             }
         }
     }
@@ -503,16 +544,20 @@ impl<T, A: Allocator> Drop for DropGuard<T, A> {
 /// The caller must exclusively own the disjoint group lists and keep the
 /// allocator alive through cleanup. If remaining is nonzero, front and the
 /// next remaining - 1 live slots must contain initialized, owned values.
+/// Back must point to the last owned slot, or be null when the range extends
+/// to the end of the active group list.
 /// Neither the values nor the groups may be accessed again after this call,
 /// including on unwind.
 pub(crate) unsafe fn drop_elements_and_groups<T, A: Allocator>(
     front: Cursor<T, A>,
+    back: Cursor<T, A>,
     remaining: usize,
     head: Option<NonNull<Group<T, A>>>,
     reserved: Option<NonNull<Group<T, A>>>,
 ) {
     let mut guard = DropGuard {
         front,
+        back,
         remaining: if needs_drop::<T>() { remaining } else { 0 },
         head,
         reserved,

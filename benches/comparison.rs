@@ -584,6 +584,50 @@ impl Drop for ErasureValue {
     }
 }
 
+fn bench_hive_drop(c: &mut Criterion) {
+    const COUNT: usize = 65_519;
+    const FRONT: usize = 17;
+    const BACK: usize = 29;
+    let mut group = c.benchmark_group("hive_drop");
+    for capacity in [240, 4096] {
+        let limits = BlockCapacityLimits::new(capacity, capacity);
+        for (shape, erase_every) in [("dense", None), ("light", Some(32)), ("heavy", Some(2))] {
+            let size = format!("{capacity}_slots/{shape}");
+            let make_hive = || {
+                let mut hive = Hive::try_new(limits).unwrap();
+                hive.extend((0..COUNT).map(ErasureValue));
+                if let Some(step) = erase_every {
+                    hive.retain(|item| !(item.0 + 1).is_multiple_of(step));
+                }
+                hive
+            };
+            let live = COUNT - erase_every.map_or(0, |step| COUNT / step);
+            group.throughput(Throughput::Elements(live as u64));
+            group.bench_function(BenchmarkId::new("hive", &size), |b| {
+                b.iter_batched(
+                    make_hive,
+                    |hive| drop(black_box(hive)),
+                    BatchSize::PerIteration,
+                );
+            });
+            group.throughput(Throughput::Elements((live - FRONT - BACK) as u64));
+            group.bench_function(BenchmarkId::new("partial_into_iter", &size), |b| {
+                b.iter_batched(
+                    || {
+                        let mut iter = make_hive().into_iter();
+                        drop(iter.nth(FRONT - 1));
+                        drop(iter.nth_back(BACK - 1));
+                        iter
+                    },
+                    |iter| drop(black_box(iter)),
+                    BatchSize::PerIteration,
+                );
+            });
+        }
+    }
+    group.finish();
+}
+
 fn bench_erasure_shapes<T>(
     group: &mut BenchmarkGroup<'_, WallTime>,
     capacity: u16,
@@ -1042,6 +1086,7 @@ criterion_group! {
         bench_hive_huge_insertion_paths,
         bench_iteration,
         bench_clear,
+        bench_hive_drop,
         bench_hive_for_each,
         bench_hive_folds,
         bench_hive_sort,
