@@ -667,14 +667,18 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         capacity
     }
 
-    unsafe fn move_to_reserved_list(&mut self, group: NonNull<Group<T, A>>) {
+    unsafe fn move_to_reserved_list(&mut self, group: NonNull<Group<T, A>>, order: EraseOrder) {
         let gp = group.as_ptr();
         let prev = (*gp).prev;
         let next = (*gp).next;
         if self.lookup_hint.get() == Some(group) {
-            // retain and unique_by erase in forward order. Keep their lookup
-            // progress when this group leaves the active list.
-            self.lookup_hint.set(next);
+            // Only retain and unique_by erase in traversal order. For arbitrary
+            // erasures a successor hint can scan the whole suffix to reach the
+            // preceding group, even when that group is now the head.
+            self.lookup_hint.set(match order {
+                EraseOrder::Arbitrary => None,
+                EraseOrder::Forward => next,
+            });
         }
         let has_erasures = (*gp).erasures_prev.is_some()
             || (*gp).erasures_next.is_some()
@@ -1377,6 +1381,12 @@ pub(crate) unsafe fn pin_init_slot<T, I: Init<T, E>, E>(ptr: NonNull<T>, init: I
 
 // ── Erase ──
 
+#[derive(Clone, Copy)]
+enum EraseOrder {
+    Arbitrary,
+    Forward,
+}
+
 impl<T, A: Allocator + Clone> Hive<T, A> {
     /// Erases an element identified by the raw pointer returned from a prior
     /// insertion.
@@ -1410,10 +1420,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// If `T::drop` panics, the slot is still erased during unwinding.
     pub unsafe fn erase(&mut self, element_ptr: *const T) {
-        self.erase_raw(element_ptr as *mut T);
+        self.erase_raw(element_ptr, EraseOrder::Arbitrary);
     }
 
-    unsafe fn erase_raw(&mut self, element_ptr: *mut T) {
+    unsafe fn erase_raw(&mut self, element_ptr: *const T, order: EraseOrder) {
         let (group, index) = self
             .find_occupied_slot(element_ptr)
             .expect("element is not live");
@@ -1426,16 +1436,18 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             hive: &'a mut Hive<T, A>,
             group: NonNull<Group<T, A>>,
             index: u16,
+            order: EraseOrder,
         }
         impl<T, A: Allocator + Clone> Drop for FinishErase<'_, T, A> {
             fn drop(&mut self) {
-                unsafe { self.hive.finish_erase(self.group, self.index) }
+                unsafe { self.hive.finish_erase(self.group, self.index, self.order) }
             }
         }
         let _finish = FinishErase {
             hive: self,
             group,
             index,
+            order,
         };
         ptr.drop_in_place();
     }
@@ -1450,10 +1462,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let (group, index) = self
             .find_occupied_slot(ptr.as_ptr())
             .expect("element is not live");
-        self.finish_erase(group, index);
+        self.finish_erase(group, index, EraseOrder::Arbitrary);
     }
 
-    unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16) {
+    unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16, order: EraseOrder) {
         let gp = group.as_ptr();
         self.len -= 1;
         let new_active = (*gp).active_count - 1;
@@ -1471,7 +1483,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         } else {
             let begin = self.begin;
             let was_begin_group = Some(group) == begin.group;
-            self.move_to_reserved_list(group);
+            self.move_to_reserved_list(group, order);
             if was_begin_group {
                 if self.len == 0 {
                     self.begin = Cursor::null();
@@ -1553,7 +1565,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                     unsafe {
                         let head = self.hive.head.unwrap();
                         let first = head.as_ref().skipfield_at(0);
-                        self.hive.finish_erase(head, first);
+                        self.hive.finish_erase(head, first, EraseOrder::Arbitrary);
                     }
                 }
             }
@@ -1620,7 +1632,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
         for ptr in to_erase {
             unsafe {
-                self.erase_raw(ptr);
+                self.erase_raw(ptr, EraseOrder::Forward);
             }
         }
     }
@@ -2054,7 +2066,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let removed = to_erase.len();
         for ptr in to_erase {
             unsafe {
-                self.erase_raw(ptr);
+                self.erase_raw(ptr, EraseOrder::Forward);
             }
         }
         removed
@@ -2290,7 +2302,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn moving_hinted_group_to_reserve_preserves_forward_progress() {
+    fn moving_group_to_reserve_clears_only_its_own_hint() {
         let limits = BlockCapacityLimits::new(4, 4);
         let mut hive = Hive::<u32>::try_new(limits).unwrap();
         hive.extend(0..12);
@@ -2302,22 +2314,41 @@ mod tests {
         hive.lookup_hint.set(Some(tail));
         unsafe {
             for index in 0..4 {
-                hive.finish_erase(head, index);
+                hive.finish_erase(head, index, EraseOrder::Arbitrary);
             }
             assert_eq!(hive.lookup_hint.get(), Some(tail));
 
             let middle = hive.head.unwrap();
             hive.lookup_hint.set(Some(middle));
             for index in 0..4 {
-                hive.finish_erase(middle, index);
+                hive.finish_erase(middle, index, EraseOrder::Arbitrary);
             }
-            assert_eq!(hive.lookup_hint.get(), Some(tail));
+            assert_eq!(hive.lookup_hint.get(), None);
 
+            hive.lookup_hint.set(Some(tail));
             for index in 0..4 {
-                hive.finish_erase(tail, index);
+                hive.finish_erase(tail, index, EraseOrder::Arbitrary);
             }
         }
         assert_eq!(hive.lookup_hint.get(), None);
+        assert!(hive.is_empty());
+    }
+
+    #[test]
+    fn erase_reversed_batches_restarts_at_the_head() {
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+        let slots: alloc::vec::Vec<_> = (0..32).map(|i| hive.insert(i)).collect();
+        for batch in slots.chunks(8) {
+            for half in batch.rchunks(4) {
+                for &slot in half.iter().rev() {
+                    // SAFETY: Each inserted slot is erased exactly once.
+                    unsafe { hive.erase(slot) };
+                }
+                // After the second group empties, the first is at the head.
+                // A successor hint would scan the entire suffix to reach it.
+                assert_eq!(hive.lookup_hint.get(), None);
+            }
+        }
         assert!(hive.is_empty());
     }
 
@@ -2329,5 +2360,14 @@ mod tests {
         hive.retain(|x| !(4..8).contains(x));
         assert_eq!(hive.lookup_hint.get(), Some(tail));
         assert!(hive.iter().copied().eq([0, 1, 2, 3, 8, 9, 10, 11]));
+    }
+
+    #[test]
+    fn unique_advances_hint_past_a_group_of_duplicates() {
+        let mut hive = Hive::<u32>::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+        hive.extend([0, 1, 2, 3, 3, 3, 3, 3, 4, 5]);
+        assert_eq!(hive.unique(), 4);
+        assert_eq!(hive.lookup_hint.get(), hive.tail);
+        assert!(hive.iter().copied().eq(0..6));
     }
 }

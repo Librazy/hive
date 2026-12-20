@@ -621,6 +621,30 @@ fn bench_hive_erasure_scaling(c: &mut Criterion) {
             );
         });
 
+        if capacity == 4 {
+            // Empty the second group before the first in each pair. The next
+            // erase then needs the predecessor of the detached group.
+            group.bench_function(BenchmarkId::new("erase_reversed_batches", &size), |b| {
+                b.iter_batched_ref(
+                    || {
+                        let mut hive = Hive::try_new(limits).unwrap();
+                        hive.reserve(count);
+                        let slots: Vec<_> = (0..count).map(|i| hive.insert(i)).collect();
+                        (hive, slots)
+                    },
+                    |(hive, slots)| {
+                        for batch in slots.chunks(8) {
+                            for &slot in batch.iter().rev() {
+                                // Each pointer identifies a distinct live slot.
+                                unsafe { hive.erase(slot) };
+                            }
+                        }
+                    },
+                    BatchSize::PerIteration,
+                );
+            });
+        }
+
         if capacity != 4 || count == 4_096 {
             // Remove the same entire groups in each order. Only the sequence
             // of lookups changes. Construct the shuffled order outside timing.
