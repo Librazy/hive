@@ -576,6 +576,94 @@ fn bench_hive_folds(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_hive_erasure_scaling(c: &mut Criterion) {
+    let mut group = c.benchmark_group("hive_erasure_scaling");
+    let cases = [
+        (4u16, 4_096),
+        (4, 8_192),
+        (4, 16_384),
+        (4, 32_768),
+        (240, 32_768),
+        (4_096, 32_768),
+    ];
+    for (capacity, count) in cases {
+        let limits = BlockCapacityLimits::new(capacity, capacity);
+        let size = format!("{capacity}_slots/{count}");
+        let width = usize::from(capacity);
+        let make_hive = || {
+            let mut hive = Hive::try_new(limits).unwrap();
+            hive.extend(0..count);
+            hive
+        };
+        group.throughput(Throughput::Elements(count as u64));
+        for (name, keep) in [
+            ("retain_alternating_groups", width),
+            ("retain_alternating_slots", 1),
+            ("retain_group_ranges", 4 * width),
+        ] {
+            group.bench_function(BenchmarkId::new(name, &size), |b| {
+                b.iter_batched_ref(
+                    make_hive,
+                    |h| h.retain(|&i| (i / keep).is_multiple_of(2)),
+                    BatchSize::PerIteration,
+                );
+            });
+        }
+        group.bench_function(BenchmarkId::new("unique_runs_of_eight", &size), |b| {
+            b.iter_batched_ref(
+                || {
+                    let mut hive = Hive::try_new(limits).unwrap();
+                    hive.extend((0..count).map(|i| i / 8));
+                    hive
+                },
+                |h| black_box(h.unique()),
+                BatchSize::PerIteration,
+            );
+        });
+
+        if capacity != 4 || count == 4_096 {
+            // Remove the same entire groups in each order. Only the sequence
+            // of lookups changes. Construct the shuffled order outside timing.
+            let forward: Vec<_> = (0..count).filter(|i| i / width % 2 == 1).collect();
+            let reverse: Vec<_> = forward.iter().copied().rev().collect();
+            let mut random = forward.clone();
+            let mut state = 42u32;
+            for i in (1..random.len()).rev() {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                random.swap(i, state as usize % (i + 1));
+            }
+            group.throughput(Throughput::Elements(forward.len() as u64));
+            for (name, order) in [
+                ("erase_forward", forward),
+                ("erase_reverse", reverse),
+                ("erase_random", random),
+            ] {
+                group.bench_function(BenchmarkId::new(name, &size), |b| {
+                    b.iter_batched_ref(
+                        || {
+                            let mut hive = Hive::try_new(limits).unwrap();
+                            hive.reserve(count);
+                            let slots: Vec<_> = (0..count).map(|i| hive.insert(i)).collect();
+                            let targets: Vec<_> = order.iter().map(|&i| slots[i]).collect();
+                            (hive, targets)
+                        },
+                        |(hive, targets)| {
+                            for &slot in targets.iter() {
+                                // Each pointer identifies a distinct live slot.
+                                unsafe { hive.erase(slot) };
+                            }
+                        },
+                        BatchSize::PerIteration,
+                    );
+                });
+            }
+        }
+    }
+    group.finish();
+}
+
 fn bench_erase_reinsert(c: &mut Criterion) {
     let mut group = c.benchmark_group("erase_reinsert_every_10th");
     group.bench_function(BenchmarkId::new("Hive erase+insert", INSERT_PATH_N), |b| {
@@ -849,6 +937,7 @@ criterion_group! {
         bench_hive_folds,
         bench_hive_sort,
         bench_erase_reinsert,
+        bench_hive_erasure_scaling,
         bench_iterator_jumps,
         bench_mixed_stable_reference,
         bench_pointer_access,

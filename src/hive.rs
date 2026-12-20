@@ -135,6 +135,7 @@ pub struct Hive<T, A: Allocator = Global> {
     // Reserved blocks contain no live values. Preserve active_count and
     // constructed so reset can tell which skipfields need clearing after clear.
     reserved_groups: Option<NonNull<Group<T, A>>>,
+    // A cached active group, or None when lookup should start at the head.
     lookup_hint: Cell<Option<NonNull<Group<T, A>>>>,
     len: usize,
     capacity: usize,
@@ -667,12 +668,14 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     }
 
     unsafe fn move_to_reserved_list(&mut self, group: NonNull<Group<T, A>>) {
-        if self.lookup_hint.get() == Some(group) {
-            self.lookup_hint.set(None);
-        }
         let gp = group.as_ptr();
         let prev = (*gp).prev;
         let next = (*gp).next;
+        if self.lookup_hint.get() == Some(group) {
+            // retain and unique_by erase in forward order. Keep their lookup
+            // progress when this group leaves the active list.
+            self.lookup_hint.set(next);
+        }
         let has_erasures = (*gp).erasures_prev.is_some()
             || (*gp).erasures_next.is_some()
             || self.erasure_groups_head == Some(group);
@@ -2279,5 +2282,52 @@ impl<T, A: Allocator> Drop for Hive<T, A> {
 impl<T: core::fmt::Debug, A: Allocator> core::fmt::Debug for Hive<T, A> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_hinted_group_to_reserve_preserves_forward_progress() {
+        let limits = BlockCapacityLimits::new(4, 4);
+        let mut hive = Hive::<u32>::try_new(limits).unwrap();
+        hive.extend(0..12);
+        let head = hive.head.unwrap();
+        let tail = hive.tail.unwrap();
+
+        // u32 has no drop glue. Erase the head while the hint points at the
+        // unrelated tail, then erase the middle and tail using their own hints.
+        hive.lookup_hint.set(Some(tail));
+        unsafe {
+            for index in 0..4 {
+                hive.finish_erase(head, index);
+            }
+            assert_eq!(hive.lookup_hint.get(), Some(tail));
+
+            let middle = hive.head.unwrap();
+            hive.lookup_hint.set(Some(middle));
+            for index in 0..4 {
+                hive.finish_erase(middle, index);
+            }
+            assert_eq!(hive.lookup_hint.get(), Some(tail));
+
+            for index in 0..4 {
+                hive.finish_erase(tail, index);
+            }
+        }
+        assert_eq!(hive.lookup_hint.get(), None);
+        assert!(hive.is_empty());
+    }
+
+    #[test]
+    fn retain_advances_hint_when_it_empties_a_middle_group() {
+        let mut hive = Hive::<u8>::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+        hive.extend(0..12);
+        let tail = hive.tail.unwrap();
+        hive.retain(|x| !(4..8).contains(x));
+        assert_eq!(hive.lookup_hint.get(), Some(tail));
+        assert!(hive.iter().copied().eq([0, 1, 2, 3, 8, 9, 10, 11]));
     }
 }
