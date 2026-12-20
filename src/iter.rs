@@ -267,9 +267,10 @@ macro_rules! impl_traversal {
 
 /// A shared iterator over the elements of a [`Hive`](crate::Hive).
 ///
-/// Yields `&T` in insertion order (left-to-right across blocks). The iterator
-/// has a fixed remaining length and must not be used after externally erasing
-/// elements through raw-pointer APIs.
+/// Yields `&T` in block and slot order, skipping vacant slots when traversing
+/// forward. See [`Hive::iter`](crate::Hive::iter) for how slot reuse affects
+/// iteration order. The iterator has a fixed remaining length and must not be
+/// used after externally erasing elements through raw-pointer APIs.
 ///
 /// This iterator is double-ended, exact-size, and fused.
 pub struct Iter<'a, T: 'a, A: Allocator + 'a> {
@@ -323,8 +324,8 @@ impl<'a, T, A: Allocator> FusedIterator for Iter<'a, T, A> {}
 
 /// A mutable iterator over the elements of a [`Hive`](crate::Hive).
 ///
-/// Yields `&mut T` in insertion order. Because each element is yielded at most
-/// once, mutable iteration is sound even in the presence of erased-slot reuse.
+/// Yields `&mut T` in the same order as [`Iter`]. Each element is yielded at
+/// most once.
 ///
 /// This iterator is double-ended, exact-size, and fused.
 pub struct IterMut<'a, T: 'a, A: Allocator + 'a> {
@@ -378,9 +379,9 @@ impl<'a, T, A: Allocator> FusedIterator for IterMut<'a, T, A> {}
 
 /// A consuming iterator over the elements of a [`Hive`](crate::Hive).
 ///
-/// Yields `T` by value in insertion order, consuming the hive. Elements that
-/// have not been exhausted when the iterator is dropped are still dropped
-/// normally, and all group allocations are freed.
+/// Yields `T` by value in the same order as [`Iter`], consuming the hive.
+/// Dropping the iterator drops the remaining elements and frees all group
+/// allocations.
 ///
 /// This iterator is double-ended, exact-size, and fused.
 pub struct IntoIter<T, A: Allocator> {

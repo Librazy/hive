@@ -420,13 +420,29 @@ impl<T, A: Allocator> Hive<T, A> {
 // ── Iteration ──
 
 impl<T, A: Allocator> Hive<T, A> {
-    /// Returns an iterator over shared references to all live elements, in
-    /// insertion order.
+    /// Returns an iterator over shared references to all live elements.
+    ///
+    /// Forward iteration visits elements in block and slot order, skipping
+    /// vacant slots. A new element can appear before older elements when it
+    /// reuses a vacant slot. Sorting can also change iteration order.
+    ///
+    /// ```
+    /// use hive::Hive;
+    ///
+    /// let mut hive = Hive::new();
+    /// let first = hive.insert(1);
+    /// hive.insert(2);
+    /// // SAFETY: The pointer refers to a live element in this hive, and no
+    /// // references to that element are held.
+    /// unsafe { hive.erase(first) };
+    /// hive.insert(3);
+    /// assert!(hive.iter().copied().eq([3, 2]));
+    /// ```
     pub fn iter(&self) -> Iter<'_, T, A> {
         unsafe { Iter::new(self.begin, self.end_cursor(), self.len) }
     }
     /// Returns an iterator over mutable references to all live elements, in
-    /// insertion order.
+    /// the same order as [`Hive::iter`].
     pub fn iter_mut(&mut self) -> IterMut<'_, T, A> {
         unsafe { IterMut::new(self.begin, self.end_cursor(), self.len) }
     }
