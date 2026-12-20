@@ -29,6 +29,7 @@ fn stable_sort_preserves_live_slots_and_erased_runs() {
     check::<2>(); // compact skipfield
     check::<3>(); // four-byte slot
     check::<8>();
+    check::<33>(); // indirect sort with slot padding
     check::<64>(); // indirect sort
 }
 
@@ -60,6 +61,8 @@ fn zero_sized_values_drop_once() {
 
 #[test]
 fn non_copy_values_and_comparator_writes_survive_unwind() {
+    use std::borrow::Borrow;
+
     struct Item<'a> {
         id: usize,
         visits: Cell<usize>,
@@ -71,36 +74,43 @@ fn non_copy_values_and_comparator_writes_survive_unwind() {
         }
     }
 
-    let drops = Cell::new(0);
-    let mut h = Hive::try_new(BlockCapacityLimits::new(7, 7)).unwrap();
-    // A Box fits the small-value path on every target.
-    let slots: Vec<_> = (0..80)
-        .map(|i| {
-            h.insert(Box::new(Item {
-                id: i * 37 % 80,
-                visits: Cell::new(0),
-                drops: &drops,
-            }))
-        })
-        .collect();
-    unsafe { h.erase(slots[8]) };
-    let mut expected: Vec<_> = h.iter().map(|v| v.id).collect();
-    expected.sort();
-    let mut calls = 0;
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        h.sort_by(|a, b| {
-            a.visits.set(a.visits.get() + 1);
-            calls += 1;
-            assert_ne!(calls, 50);
-            a.id.cmp(&b.id)
-        });
-    }));
-    assert!(result.is_err());
-    assert_eq!(calls, 50);
-    assert_eq!(drops.get(), 1);
-    assert_eq!(h.iter().map(|v| v.visits.get()).sum::<usize>(), calls);
-    h.sort_by(|a, b| a.id.cmp(&b.id));
-    assert!(h.iter().map(|v| v.id).eq(expected));
-    drop(h);
-    assert_eq!(drops.get(), 80);
+    fn check<'a, T: Borrow<Item<'a>>>(drops: &'a Cell<usize>, wrap: impl Fn(Item<'a>) -> T) {
+        let mut h = Hive::try_new(BlockCapacityLimits::new(7, 7)).unwrap();
+        let slots: Vec<_> = (0..80)
+            .map(|i| {
+                h.insert(wrap(Item {
+                    id: i * 37 % 80,
+                    visits: Cell::new(0),
+                    drops,
+                }))
+            })
+            .collect();
+        unsafe { h.erase(slots[8]) };
+        let mut expected: Vec<_> = h.iter().map(|v| v.borrow().id).collect();
+        expected.sort();
+        let mut calls = 0;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            h.sort_by(|a, b| {
+                let (a, b) = (a.borrow(), b.borrow());
+                a.visits.set(a.visits.get() + 1);
+                calls += 1;
+                assert_ne!(calls, 50);
+                a.id.cmp(&b.id)
+            });
+        }));
+        assert!(result.is_err());
+        assert_eq!(calls, 50);
+        assert_eq!(drops.get(), 1);
+        assert_eq!(
+            h.iter().map(|v| v.borrow().visits.get()).sum::<usize>(),
+            calls
+        );
+        h.sort_by(|a, b| a.borrow().id.cmp(&b.borrow().id));
+        assert!(h.iter().map(|v| v.borrow().id).eq(expected));
+        drop(h);
+        assert_eq!(drops.get(), 80);
+    }
+
+    check(&Cell::new(0), Box::new); // small-value path
+    check(&Cell::new(0), core::convert::identity); // indirect path
 }
