@@ -2427,7 +2427,15 @@ impl<T, A: Allocator> Drop for Hive<T, A> {
     fn drop(&mut self) {
         // SAFETY: begin and len describe the entire live range. This hive
         // owns both group lists and keeps its allocator alive through cleanup.
-        unsafe { drop_elements_and_groups(self.begin, self.len, self.head, self.reserved_groups) }
+        unsafe {
+            drop_elements_and_groups(
+                self.begin,
+                Cursor::null(),
+                self.len,
+                self.head,
+                self.reserved_groups,
+            )
+        }
     }
 }
 

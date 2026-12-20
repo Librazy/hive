@@ -276,7 +276,7 @@ fn counting_allocator() -> PanickingAllocator {
     }
 }
 
-fn check_owning_drop(consuming: bool, mixed_ends: bool, erased: &[usize]) {
+fn check_owning_drop(block_capacity: u16, consuming: bool, mixed_ends: bool, erased: &[usize]) {
     const PANIC: &str = "element destructor panicked";
     #[repr(align(32))]
     struct Tracked<'a> {
@@ -304,7 +304,8 @@ fn check_owning_drop(consuming: bool, mixed_ends: bool, erased: &[usize]) {
     for panic_at in remaining.iter().copied().map(Some).chain([None]) {
         let log = RefCell::new(Vec::new());
         let allocator = counting_allocator();
-        let mut hive = Hive::try_new_in(allocator.clone(), BlockCapacityLimits::new(4, 4)).unwrap();
+        let limits = BlockCapacityLimits::new(block_capacity, block_capacity);
+        let mut hive = Hive::try_new_in(allocator.clone(), limits).unwrap();
         hive.reserve(20);
         let slots: Vec<_> = (0..14)
             .map(|id| {
@@ -315,7 +316,10 @@ fn check_owning_drop(consuming: bool, mixed_ends: bool, erased: &[usize]) {
                 })
             })
             .collect();
-        assert_eq!(allocator.blocks.load(Ordering::SeqCst), 10);
+        assert_eq!(
+            allocator.blocks.load(Ordering::SeqCst),
+            2 * 20usize.div_ceil(usize::from(block_capacity))
+        );
         for &id in erased {
             // Each pointer identifies a distinct live slot.
             unsafe { hive.erase(slots[id]) };
@@ -356,15 +360,21 @@ fn check_owning_drop(consuming: bool, mixed_ends: bool, erased: &[usize]) {
 
 #[test]
 fn hive_drop_finishes_after_element_panic() {
-    check_owning_drop(false, false, &[]);
-    check_owning_drop(false, false, &[0, 3, 6, 11, 13]);
+    check_owning_drop(4, false, false, &[]);
+    check_owning_drop(4, false, false, &[0, 3, 6, 11, 13]);
 }
 
 #[test]
 fn into_iter_drop_finishes_after_element_panic() {
-    check_owning_drop(true, false, &[]);
-    check_owning_drop(true, true, &[]);
-    check_owning_drop(true, true, &[0, 3, 6, 11, 13]);
+    check_owning_drop(4, true, false, &[]);
+    check_owning_drop(4, true, true, &[]);
+    check_owning_drop(4, true, true, &[0, 3, 6, 11, 13]);
+}
+
+#[test]
+fn owning_drop_resumes_within_a_single_partially_consumed_block() {
+    check_owning_drop(16, true, true, &[]);
+    check_owning_drop(16, true, true, &[0, 3, 6, 11, 13]);
 }
 
 #[test]
