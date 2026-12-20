@@ -914,8 +914,15 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// erased.
     ///
     /// For fallible in-place initialization of `Unpin` values, enable the
-    /// `pin-init` feature and use [`insert_pin_init`](Hive::insert_pin_init) or
-    /// [`insert_pin_init_mut`](Hive::insert_pin_init_mut) instead.
+    #[cfg_attr(
+        feature = "pin-init",
+        doc = "`pin-init` feature and use [`insert_pin_init`](Hive::insert_pin_init) or\n\
+               [`insert_pin_init_mut`](Hive::insert_pin_init_mut) instead."
+    )]
+    #[cfg_attr(
+        not(feature = "pin-init"),
+        doc = "`pin-init` feature and use `insert_pin_init` or `insert_pin_init_mut` instead."
+    )]
     ///
     /// # Safety
     ///
