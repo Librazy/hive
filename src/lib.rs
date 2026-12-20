@@ -55,11 +55,18 @@
 //!
 //! # Object pools
 //!
-//! The [`Pool<T>`] and [`SyncPool<T>`] types offer safe, restricted wrappers
-//! around `Hive` that hand out guard types ([`Pooled`], [`SyncPooled`]) instead
-//! of raw pointers. These are appropriate when the caller does not need direct
-//! index-based access or fine-grained iteration.
-
+//! [`Pool<T>`] offers a safe, restricted wrapper around `Hive` that hands out
+//! [`Pooled`] guards instead of raw pointers. It is appropriate when the caller
+//! does not need direct index-based access or fine-grained iteration.
+//!
+#![cfg_attr(
+    feature = "std",
+    doc = "The `std` feature also provides the thread-safe [`SyncPool<T>`] with [`SyncPooled`] guards."
+)]
+#![cfg_attr(
+    not(feature = "std"),
+    doc = "Enable the `std` feature to use the thread-safe `SyncPool<T>` with `SyncPooled` guards."
+)]
 #![no_std]
 #![cfg_attr(feature = "allocator_api", feature(allocator_api))]
 // The traversal probe uses rustc flags, while Rustdoc receives its own flags.
