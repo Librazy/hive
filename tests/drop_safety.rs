@@ -415,3 +415,98 @@ fn retain_and_unique_by_preserve_panic_semantics_across_groups() {
         assert!(drops.borrow().iter().copied().eq(0..18));
     }
 }
+
+#[test]
+fn bulk_erasure_commits_only_the_visited_slots_on_panic() {
+    const PANIC: &str = "bulk erasure destructor panicked";
+
+    struct Tracked<'a> {
+        index: usize,
+        panic_at: usize,
+        log: &'a RefCell<Vec<usize>>,
+    }
+
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            self.log.borrow_mut().push(self.index);
+            if self.index == self.panic_at {
+                std::panic::panic_any(PANIC);
+            }
+        }
+    }
+
+    for (holes, partial) in [
+        (&[][..], false),
+        (&[0, 3, 8, 10][..], false),
+        (&[6, 11][..], true),
+    ] {
+        let live: Vec<_> = (0..14).filter(|i| !holes.contains(i)).collect();
+        // A partial case leaves survivors on both sides of an erased run.
+        let keep = |i| (4..8).contains(&i) || partial && [0, 3, 12].contains(&i);
+        let selected: Vec<_> = live.iter().copied().filter(|&i| !keep(i)).collect();
+        for (position, &panic_at) in selected.iter().enumerate() {
+            let log = RefCell::new(Vec::new());
+            let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+            hive.reserve(16);
+            let slots: Vec<_> = (0..14)
+                .map(|index| {
+                    hive.insert(Tracked {
+                        index,
+                        panic_at,
+                        log: &log,
+                    })
+                })
+                .collect();
+            for &i in holes {
+                // Each slot is live and erased once.
+                unsafe { hive.erase(slots[i]) };
+            }
+
+            let result = catch_unwind(AssertUnwindSafe(|| hive.retain(|v| keep(v.index))));
+            assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&PANIC));
+            let visited = &selected[..=position];
+            assert!(log
+                .borrow()
+                .iter()
+                .copied()
+                .eq(holes.iter().chain(visited).copied()));
+            let remaining = live.iter().copied().filter(|i| !visited.contains(i));
+            assert!(hive.iter().map(|v| v.index).eq(remaining.clone()));
+            assert!(hive.iter().rev().map(|v| v.index).eq(remaining.rev()));
+            hive.trim_capacity();
+            drop(hive);
+            log.borrow_mut().sort_unstable();
+            assert!(log.borrow().iter().copied().eq(0..14));
+        }
+    }
+}
+
+#[test]
+fn bulk_erasure_drops_zero_sized_values_once() {
+    thread_local! {
+        static DROPS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    struct Zst;
+    impl Drop for Zst {
+        fn drop(&mut self) {
+            DROPS.set(DROPS.get() + 1);
+        }
+    }
+
+    DROPS.set(0);
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+    hive.extend((0..11).map(|_| Zst));
+    let index = Cell::new(0);
+    // Remove one whole group, then a contiguous range in the next group.
+    hive.retain(|_| {
+        let i = index.get();
+        index.set(i + 1);
+        i >= 4 && i != 5 && i != 6
+    });
+    assert_eq!(DROPS.get(), 6);
+    assert_eq!(hive.unique_by(|_, _| true), 4);
+    assert_eq!(DROPS.get(), 10);
+    drop(hive);
+    assert_eq!(DROPS.get(), 11);
+}
