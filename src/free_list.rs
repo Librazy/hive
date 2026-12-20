@@ -136,6 +136,47 @@ pub(crate) unsafe fn mark_erased<T, A: Allocator>(group: NonNull<Group<T, A>>, i
     }
 }
 
+/// Marks two or more contiguous, initialized-as-live slots as erased.
+///
+/// The values must already be destroyed. The group must remain active.
+pub(crate) unsafe fn mark_erased_range<T, A: Allocator>(
+    group: NonNull<Group<T, A>>,
+    index: u16,
+    len: u16,
+) -> bool {
+    debug_assert!(len >= 2);
+    let gp = group.as_ptr();
+    let start = usize::from(index);
+    let end = start + usize::from(len);
+    debug_assert!(end <= usize::from((*gp).constructed));
+    let left = if start == 0 {
+        0
+    } else {
+        (*gp).skipfield_at(start - 1)
+    };
+    let right = (*gp).skipfield_at(end);
+
+    // Left-to-right scalar erasure pushes the first slot when there is no
+    // left run, even if the last slot will merge with a right-side run.
+    let added = left == 0 && push_node(group, index);
+    if right != 0 {
+        remove_node(group, end as u16);
+    }
+
+    // All interior entries must be nonzero for occupancy checks.
+    let skipfield = (*gp).skipfield_mut();
+    if Group::<T, A>::index_size() == 1 {
+        core::ptr::write_bytes(skipfield.add(start), 1, usize::from(len));
+    } else {
+        core::slice::from_raw_parts_mut(skipfield.cast::<u16>().add(start), usize::from(len))
+            .fill(1);
+    }
+    let merged = left + len + right;
+    (*gp).write_skipfield_at(start - usize::from(left), merged);
+    (*gp).write_skipfield_at(end - 1 + usize::from(right), merged);
+    added
+}
+
 pub(crate) unsafe fn consume_head_skipblock<T, A: Allocator>(
     group: NonNull<Group<T, A>>,
     index: u16,

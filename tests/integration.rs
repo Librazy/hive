@@ -2051,3 +2051,57 @@ fn unique_removes_duplicate_runs_spanning_multiple_groups() {
         .zip([slots[0], slots[12], slots[24]])
         .all(|(value, ptr)| core::ptr::eq(value, ptr)));
 }
+
+#[test]
+fn batched_erase_matches_scalar_refill_order_for_all_slot_patterns() {
+    fn check<T: From<u8> + Into<u32> + Copy>() {
+        // Each first-group slot is kept, erased up front, or selected.
+        // Give the second group an existing hole to check erasure-list order.
+        for mut pattern in 0..3usize.pow(5) {
+            let mut states = [0; 9];
+            for state in &mut states[..5] {
+                *state = pattern % 3;
+                pattern /= 3;
+            }
+            states[6] = 1;
+            let run = |batch| {
+                let mut hive = Hive::try_new(BlockCapacityLimits::new(5, 5)).unwrap();
+                let slots: Vec<_> = (0..9u8).map(|i| hive.insert(T::from(i))).collect();
+                for (i, &state) in states.iter().enumerate() {
+                    if state == 1 {
+                        unsafe { hive.erase(slots[i]) };
+                    }
+                }
+                if batch {
+                    hive.retain(|&v| states[v.into() as usize] != 2);
+                } else {
+                    for (i, &state) in states.iter().enumerate() {
+                        if state == 2 {
+                            unsafe { hive.erase(slots[i]) };
+                        }
+                    }
+                }
+                let expected = (0..9).filter(|&i| states[i] == 0).map(|i| i as u32);
+                assert!(hive.iter().map(|&v| v.into()).eq(expected.clone()));
+                assert!(hive.iter().rev().map(|&v| v.into()).eq(expected.rev()));
+                for (i, &ptr) in slots.iter().enumerate() {
+                    if states[i] == 0 {
+                        assert!(core::ptr::eq(unsafe { hive.get(ptr) }.unwrap(), ptr));
+                    }
+                }
+                let refill: Vec<_> = (hive.len()..hive.capacity())
+                    .map(|_| {
+                        let ptr = hive.insert(T::from(99));
+                        slots.iter().position(|&original| original == ptr)
+                    })
+                    .collect();
+                hive.trim_capacity();
+                refill
+            };
+            assert_eq!(run(true), run(false), "{states:?}");
+        }
+    }
+
+    check::<u8>();
+    check::<u32>();
+}

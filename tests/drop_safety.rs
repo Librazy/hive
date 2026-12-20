@@ -417,7 +417,7 @@ fn retain_and_unique_by_preserve_panic_semantics_across_groups() {
 }
 
 #[test]
-fn bulk_group_erasure_commits_only_the_visited_slots_on_panic() {
+fn bulk_erasure_commits_only_the_visited_slots_on_panic() {
     const PANIC: &str = "bulk erasure destructor panicked";
 
     struct Tracked<'a> {
@@ -435,10 +435,14 @@ fn bulk_group_erasure_commits_only_the_visited_slots_on_panic() {
         }
     }
 
-    for holes in [&[][..], &[0, 3, 8, 10][..]] {
+    for (holes, partial) in [
+        (&[][..], false),
+        (&[0, 3, 8, 10][..], false),
+        (&[6, 11][..], true),
+    ] {
         let live: Vec<_> = (0..14).filter(|i| !holes.contains(i)).collect();
-        // Remove the head and a later group, including the partial tail.
-        let keep = |i| (4..8).contains(&i);
+        // A partial case leaves survivors on both sides of an erased run.
+        let keep = |i| (4..8).contains(&i) || partial && [0, 3, 12].contains(&i);
         let selected: Vec<_> = live.iter().copied().filter(|&i| !keep(i)).collect();
         for (position, &panic_at) in selected.iter().enumerate() {
             let log = RefCell::new(Vec::new());
@@ -475,4 +479,34 @@ fn bulk_group_erasure_commits_only_the_visited_slots_on_panic() {
             assert!(log.borrow().iter().copied().eq(0..14));
         }
     }
+}
+
+#[test]
+fn bulk_erasure_drops_zero_sized_values_once() {
+    thread_local! {
+        static DROPS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    struct Zst;
+    impl Drop for Zst {
+        fn drop(&mut self) {
+            DROPS.set(DROPS.get() + 1);
+        }
+    }
+
+    DROPS.set(0);
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+    hive.extend((0..11).map(|_| Zst));
+    let index = Cell::new(0);
+    // Remove one whole group, then a contiguous range in the next group.
+    hive.retain(|_| {
+        let i = index.get();
+        index.set(i + 1);
+        i >= 4 && i != 5 && i != 6
+    });
+    assert_eq!(DROPS.get(), 6);
+    assert_eq!(hive.unique_by(|_, _| true), 4);
+    assert_eq!(DROPS.get(), 10);
+    drop(hive);
+    assert_eq!(DROPS.get(), 11);
 }

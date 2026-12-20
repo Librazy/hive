@@ -1484,14 +1484,38 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 self.finish_group_erase(group, EraseOrder::Forward);
                 selected = &selected[count..];
             } else {
-                self.erase_slot(group, index, EraseOrder::Forward);
-                selected = &selected[1..];
-                while let Some(&ptr) = selected.first() {
-                    if !(*gp).contains_address(ptr.cast()) {
+                // A partially selected group stays active throughout this loop.
+                let constructed = (*gp).constructed;
+                let stride = Group::<T, A>::SLOT_SIZE;
+                let mut index = index;
+                loop {
+                    // Even the address after the last constructed slot is
+                    // within this group's allocation (the skipfield follows).
+                    // A selected pointer at that address must be a live slot
+                    // in this group.
+                    let length = if selected
+                        .get(1)
+                        .is_some_and(|next| next.addr() == selected[0].addr() + stride)
+                    {
+                        let start = selected[0].addr();
+                        let max = selected.len().min(usize::from(constructed - index));
+                        let mut length = 2;
+                        while length < max && selected[length].addr() == start + length * stride {
+                            length += 1;
+                        }
+                        self.drop_selected(group, &selected[..length]);
+                        self.finish_range_erase(group, index, length as u16);
+                        length
+                    } else {
+                        self.erase_slot(group, index, EraseOrder::Forward);
+                        1
+                    };
+                    selected = &selected[length..];
+                    let Some(&next) = selected.first() else { break };
+                    if !(*gp).contains_address(next.cast()) {
                         break;
                     }
-                    self.erase_slot(group, Self::selected_index(group, ptr), EraseOrder::Forward);
-                    selected = &selected[1..];
+                    index = Self::selected_index(group, next);
                 }
             }
         }
@@ -1541,6 +1565,20 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             (*group.as_ptr()).element_ptr_mut(index).drop_in_place();
         }
         core::mem::forget(progress);
+    }
+
+    // Commit a contiguous range of destroyed slots in a group that remains live.
+    unsafe fn finish_range_erase(&mut self, group: NonNull<Group<T, A>>, index: u16, len: u16) {
+        let gp = group.as_ptr();
+        if self.begin.group == Some(group) && self.begin.index == usize::from(index) {
+            let last = usize::from(index) + usize::from(len) - 1;
+            self.begin = Cursor::at(group, last).advance_forward();
+        }
+        (*gp).active_count -= len;
+        self.len -= usize::from(len);
+        if free_list::mark_erased_range(group, index, len) {
+            self.add_to_erasures_list(group);
+        }
     }
 
     unsafe fn finish_group_erase(&mut self, group: NonNull<Group<T, A>>, order: EraseOrder) {
