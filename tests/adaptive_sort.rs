@@ -114,3 +114,42 @@ fn non_copy_values_and_comparator_writes_survive_unwind() {
     check(&Cell::new(0), Box::new); // small-value path
     check(&Cell::new(0), core::convert::identity); // indirect path
 }
+
+#[test]
+fn indirect_sort_rotates_cycles_of_large_aligned_values() {
+    #[repr(align(64))]
+    struct Item<'a> {
+        key: u8,
+        payload: [u8; 1024],
+        drops: &'a Cell<usize>,
+    }
+
+    impl Drop for Item<'_> {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+        }
+    }
+
+    // Two swaps, one longer cycle and one value already in place.
+    let keys = [1, 0, 3, 2, 5, 6, 7, 8, 4, 9];
+    let drops = Cell::new(0);
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+    let slots: Vec<_> = keys
+        .into_iter()
+        .map(|key| {
+            hive.insert(Item {
+                key,
+                payload: [key; 1024],
+                drops: &drops,
+            })
+        })
+        .collect();
+
+    hive.sort_by(|a, b| a.key.cmp(&b.key));
+    assert!(hive.iter().map(|item| item.key).eq(0..keys.len() as u8));
+    assert!(hive.iter().map(std::ptr::from_ref).eq(slots));
+    assert!(hive.iter().all(|item| item.payload == [item.key; 1024]));
+    assert_eq!(drops.get(), 0);
+    drop(hive);
+    assert_eq!(drops.get(), keys.len());
+}
