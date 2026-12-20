@@ -1944,9 +1944,7 @@ impl<T: Clone, A: Allocator + Clone> Hive<T, A> {
     pub fn assign(&mut self, len: usize, value: T) {
         self.clear();
         self.reserve(len);
-        for _ in 0..len {
-            self.insert_raw(value.clone());
-        }
+        self.insert_many(core::iter::repeat_with(|| value.clone()).take(len));
     }
 }
 
