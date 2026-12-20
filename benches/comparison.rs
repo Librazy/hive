@@ -595,7 +595,6 @@ fn bench_erasure_shapes<T>(
     let width = usize::from(capacity);
     let limits = BlockCapacityLimits::new(capacity, capacity);
     let size = format!("{kind}/{capacity}_slots/{count}");
-    group.throughput(Throughput::Elements(count as u64));
     for (name, parameter) in [
         ("all", 0),
         ("whole_groups", width),
@@ -612,6 +611,13 @@ fn bench_erasure_shapes<T>(
         ("unique", 8),
         ("unique", 64),
     ] {
+        let live_count = if name == "fragmented_groups" {
+            // Setup erases indices 1, 5, 9, and so on.
+            count - count.saturating_sub(1).div_ceil(4)
+        } else {
+            count
+        };
+        group.throughput(Throughput::Elements(live_count as u64));
         group.bench_function(
             BenchmarkId::new(format!("{name}_{parameter}"), &size),
             |b| {
@@ -622,6 +628,7 @@ fn bench_erasure_shapes<T>(
                         if name == "fragmented_groups" {
                             hive.retain(|item| value(item) % 4 != 1);
                         }
+                        debug_assert_eq!(hive.len(), live_count);
                         hive
                     },
                     |h| match name {
