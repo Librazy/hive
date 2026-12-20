@@ -269,6 +269,178 @@ impl Drop for PanickingAllocator {
     }
 }
 
+fn counting_allocator() -> PanickingAllocator {
+    PanickingAllocator {
+        panic_on_drop: Arc::new(AtomicBool::new(false)),
+        blocks: Arc::new(AtomicUsize::new(0)),
+    }
+}
+
+fn check_owning_drop(consuming: bool, mixed_ends: bool, erased: &[usize]) {
+    const PANIC: &str = "element destructor panicked";
+    #[repr(align(32))]
+    struct Tracked<'a> {
+        id: usize,
+        panic_at: Option<usize>,
+        log: &'a RefCell<Vec<usize>>,
+    }
+
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            self.log.borrow_mut().push(self.id);
+            if self.panic_at == Some(self.id) {
+                std::panic::panic_any(PANIC);
+            }
+        }
+    }
+
+    let live: Vec<_> = (0..14).filter(|i| !erased.contains(i)).collect();
+    // Mixed-end consumption removes three live values from each end.
+    let remaining = if mixed_ends {
+        &live[3..live.len() - 3]
+    } else {
+        &live[..]
+    };
+    for panic_at in remaining.iter().copied().map(Some).chain([None]) {
+        let log = RefCell::new(Vec::new());
+        let allocator = counting_allocator();
+        let mut hive = Hive::try_new_in(allocator.clone(), BlockCapacityLimits::new(4, 4)).unwrap();
+        hive.reserve(20);
+        let slots: Vec<_> = (0..14)
+            .map(|id| {
+                hive.insert(Tracked {
+                    id,
+                    panic_at,
+                    log: &log,
+                })
+            })
+            .collect();
+        assert_eq!(allocator.blocks.load(Ordering::SeqCst), 10);
+        for &id in erased {
+            // Each pointer identifies a distinct live slot.
+            unsafe { hive.erase(slots[id]) };
+        }
+        let mut expected = erased.to_vec();
+        let result = if consuming {
+            let mut iter = hive.into_iter();
+            if mixed_ends {
+                drop(iter.next().unwrap());
+                drop(iter.next_back().unwrap());
+                drop(iter.nth(1).unwrap());
+                drop(iter.nth_back(1).unwrap());
+                let last = live.len() - 1;
+                expected.extend([
+                    live[0],
+                    live[last],
+                    live[1],
+                    live[2],
+                    live[last - 1],
+                    live[last - 2],
+                ]);
+            }
+            catch_unwind(AssertUnwindSafe(|| drop(iter)))
+        } else {
+            catch_unwind(AssertUnwindSafe(|| drop(hive)))
+        };
+        if panic_at.is_some() {
+            let panic = result.unwrap_err();
+            assert_eq!(panic.downcast_ref::<&str>(), Some(&PANIC));
+        } else {
+            result.unwrap();
+        }
+        expected.extend_from_slice(remaining);
+        assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
+        assert_eq!(*log.borrow(), expected);
+    }
+}
+
+#[test]
+fn hive_drop_finishes_after_element_panic() {
+    check_owning_drop(false, false, &[]);
+    check_owning_drop(false, false, &[0, 3, 6, 11, 13]);
+}
+
+#[test]
+fn into_iter_drop_finishes_after_element_panic() {
+    check_owning_drop(true, false, &[]);
+    check_owning_drop(true, true, &[]);
+    check_owning_drop(true, true, &[0, 3, 6, 11, 13]);
+}
+
+#[test]
+fn owning_drop_handles_empty_and_exhausted_ranges() {
+    for reserved in [0, 8] {
+        let allocator = counting_allocator();
+        let limits = BlockCapacityLimits::new(4, 4);
+        let mut hive = Hive::<PanicsOnce<'_>, _>::try_new_in(allocator.clone(), limits).unwrap();
+        hive.reserve(reserved);
+        drop(hive);
+        assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
+
+        let drops = AtomicUsize::new(1);
+        let mut hive = Hive::try_new_in(allocator.clone(), limits).unwrap();
+        hive.reserve(reserved);
+        hive.insert(PanicsOnce(&drops));
+        let mut iter = hive.into_iter();
+        drop(iter.next_back().unwrap());
+        drop(iter);
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+        assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn owning_drop_finishes_after_panic_in_a_padded_slot() {
+    thread_local! {
+        static DROPS: Cell<usize> = const { Cell::new(0) };
+        static PANIC_AT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    // Both zero- and one-byte elements are stored in two-byte slots.
+    struct Small<const N: usize>([u8; N]);
+    impl<const N: usize> Drop for Small<N> {
+        fn drop(&mut self) {
+            let count = DROPS.get() + 1;
+            DROPS.set(count);
+            if count == PANIC_AT.get() {
+                std::panic::panic_any("padded slot destructor panicked");
+            }
+        }
+    }
+
+    fn check<const N: usize>(mixed_ends: bool) {
+        let allocator = counting_allocator();
+        let mut hive = Hive::try_new_in(allocator.clone(), BlockCapacityLimits::new(4, 4)).unwrap();
+        hive.reserve(12);
+        hive.extend((0..5).map(|_| Small::<N>([0; N])));
+        DROPS.set(0);
+        PANIC_AT.set(if mixed_ends { 5 } else { 1 });
+        let result = if mixed_ends {
+            let mut iter = hive.into_iter();
+            for _ in 0..2 {
+                drop(iter.next().unwrap());
+                drop(iter.next_back().unwrap());
+            }
+            assert_eq!(iter.len(), 1);
+            catch_unwind(AssertUnwindSafe(|| drop(iter)))
+        } else {
+            catch_unwind(AssertUnwindSafe(|| drop(hive)))
+        };
+        let panic = result.unwrap_err();
+        assert_eq!(
+            panic.downcast_ref::<&str>(),
+            Some(&"padded slot destructor panicked")
+        );
+        assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
+        assert_eq!(DROPS.get(), 5);
+    }
+
+    for mixed_ends in [false, true] {
+        check::<0>(mixed_ends);
+        check::<1>(mixed_ends);
+    }
+}
+
 #[test]
 fn group_removal_keeps_hives_valid_when_allocator_drop_panics() {
     let allocator = PanickingAllocator {
