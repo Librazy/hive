@@ -1,10 +1,17 @@
 //! Safe object-pool wrappers around [`Hive`].
 //!
-//! This module provides two object pool types:
+//! [`Pool<T>`] is a single-threaded pool that hands out [`Pooled`] guards.
 //!
-//! - [`Pool<T>`] — a single-threaded pool that hands out [`Pooled`] guards.
-//! - [`SyncPool<T>`] — a thread-safe pool that hands out [`SyncPooled`] guards
-//!   (requires the `std` feature).
+#![cfg_attr(
+    feature = "std",
+    doc = "The `std` feature also provides [`SyncPool<T>`], a thread-safe pool \
+           that hands out [`SyncPooled`] guards."
+)]
+#![cfg_attr(
+    not(feature = "std"),
+    doc = "Enable the `std` feature to use `SyncPool<T>`, a thread-safe pool \
+           that hands out `SyncPooled` guards."
+)]
 //!
 //! # Why pools?
 //!
@@ -106,7 +113,15 @@ fn lock_storage<T, A: Allocator>(
 /// which erase their element when dropped. The restricted API is what makes it
 /// sound to hand out `&T`/`&mut T` references while the pool remains available.
 ///
-/// `Pool` is not `Sync`; use [`SyncPool`] when sharing a pool between threads.
+/// `Pool` is not `Sync`.
+#[cfg_attr(
+    feature = "std",
+    doc = "Use [`SyncPool`] to share a pool between threads."
+)]
+#[cfg_attr(
+    not(feature = "std"),
+    doc = "Enable the `std` feature to use `SyncPool` to share a pool between threads."
+)]
 ///
 /// # Examples
 ///
