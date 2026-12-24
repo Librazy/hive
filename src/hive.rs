@@ -1092,14 +1092,20 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         T: Unpin,
         I: Init<T, E>,
     {
-        unsafe {
-            let ptr = self.reserve_uninitialized_slot();
-            if let Err(error) = pin_init_slot(ptr, init) {
-                self.release_slot_without_drop(ptr);
-                return Err(error);
-            }
-            Ok(ptr.as_ptr())
+        // SAFETY: Unpin permits subsequent relocation.
+        unsafe { self.init_slot(init) }
+    }
+
+    /// # Safety
+    /// On success the owner must keep the value pinned through destruction.
+    #[cfg(feature = "pin-init")]
+    pub(crate) unsafe fn init_slot<I: Init<T, E>, E>(&mut self, init: I) -> Result<*mut T, E> {
+        let ptr = self.reserve_uninitialized_slot();
+        if let Err(error) = pin_init_slot(ptr, init) {
+            self.release_slot_without_drop(ptr);
+            return Err(error);
         }
+        Ok(ptr.as_ptr())
     }
 
     unsafe fn insert_raw_mut_with<F>(&mut self, f: F) -> *mut T
