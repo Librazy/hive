@@ -63,7 +63,7 @@ fn clear_panic_preserves_the_unvisited_suffix_across_blocks() {
         };
         let mut hive = Hive::try_new(BlockCapacityLimits::new(5, 5)).unwrap();
         hive.reserve(25);
-        let ptrs: Vec<_> = (0..18).map(|i| hive.insert(make(i))).collect();
+        let ptrs: Vec<_> = (0..18).map(|i| hive.insert_raw(make(i))).collect();
         hive.retain(|v| !erased.contains(&v.id));
         log.borrow_mut().clear();
 
@@ -79,7 +79,7 @@ fn clear_panic_preserves_the_unvisited_suffix_across_blocks() {
             .eq(remaining.iter().rev().copied()));
         for (i, ptr) in ptrs.into_iter().enumerate() {
             assert_eq!(
-                hive.get(ptr).map(|v| v.id),
+                hive.get_raw(ptr).map(|v| v.id),
                 remaining.contains(&i).then_some(i)
             );
         }
@@ -232,12 +232,12 @@ fn erase_accepts_a_pointer_from_a_shared_iterator() {
 
     let drops = Rc::new(Cell::new(0));
     let mut hive = Hive::new();
-    hive.insert(Tracked {
+    hive.insert_raw(Tracked {
         drops: drops.clone(),
         count: 0,
     });
     let ptr = std::ptr::from_ref(hive.iter().next().unwrap());
-    unsafe { hive.erase(ptr) };
+    unsafe { hive.erase_raw(ptr) };
     assert!(hive.is_empty());
     assert_eq!(drops.get(), 1);
 }
@@ -309,7 +309,7 @@ fn check_owning_drop(block_capacity: u16, consuming: bool, mixed_ends: bool, era
         hive.reserve(20);
         let slots: Vec<_> = (0..14)
             .map(|id| {
-                hive.insert(Tracked {
+                hive.insert_raw(Tracked {
                     id,
                     panic_at,
                     log: &log,
@@ -322,7 +322,7 @@ fn check_owning_drop(block_capacity: u16, consuming: bool, mixed_ends: bool, era
         );
         for &id in erased {
             // Each pointer identifies a distinct live slot.
-            unsafe { hive.erase(slots[id]) };
+            unsafe { hive.erase_raw(slots[id]) };
         }
         let mut expected = erased.to_vec();
         let result = if consuming {
@@ -557,7 +557,7 @@ fn retain_and_unique_by_preserve_panic_semantics_across_groups() {
         let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
         let slots: Vec<_> = (0..18)
             .map(|id| {
-                hive.insert(Tracked {
+                hive.insert_raw(Tracked {
                     id,
                     drops: &drops,
                     panic_on_drop: &panic_on_drop,
@@ -590,7 +590,7 @@ fn retain_and_unique_by_preserve_panic_semantics_across_groups() {
         assert!(hive.iter().map(|x| x.id).eq([0].into_iter().chain(9..18)));
 
         for id in [0, 9, 17] {
-            assert_eq!(hive.get(slots[id]).unwrap().id, id as u32);
+            assert_eq!(hive.get_raw(slots[id]).unwrap().id, id as u32);
         }
         hive.trim_capacity();
         drop(hive);
@@ -633,7 +633,7 @@ fn bulk_erasure_commits_only_the_visited_slots_on_panic() {
             hive.reserve(16);
             let slots: Vec<_> = (0..14)
                 .map(|index| {
-                    hive.insert(Tracked {
+                    hive.insert_raw(Tracked {
                         index,
                         panic_at,
                         log: &log,
@@ -642,7 +642,7 @@ fn bulk_erasure_commits_only_the_visited_slots_on_panic() {
                 .collect();
             for &i in holes {
                 // Each slot is live and erased once.
-                unsafe { hive.erase(slots[i]) };
+                unsafe { hive.erase_raw(slots[i]) };
             }
 
             let result = catch_unwind(AssertUnwindSafe(|| hive.retain(|v| keep(v.index))));

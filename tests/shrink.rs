@@ -32,7 +32,7 @@ fn shrink_redistributes_a_short_final_block() {
 #[test]
 fn shrink_preserves_a_partially_filled_minimum_block() {
     let mut hive = Hive::try_new(BlockCapacityLimits::new(6, 10)).unwrap();
-    let ptr = hive.insert(7);
+    let ptr = hive.insert_raw(7);
     hive.reserve(30);
     hive.shrink_to_fit();
     assert_eq!(hive.capacity(), 6);

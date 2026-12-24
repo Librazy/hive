@@ -5,7 +5,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 fn recycled_prefix_is_clean_after_reserve_growth() {
     fn check<T: Copy + Default + From<u8> + PartialEq + std::fmt::Debug>() {
         let mut hive = Hive::<T>::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-        let old: Vec<_> = (0..6).map(|x| hive.insert(T::from(x))).collect();
+        let old: Vec<_> = (0..6).map(|x| hive.insert_raw(T::from(x))).collect();
         hive.clear();
         // Promote a fresh group ahead of the dirty, partially used reserve.
         hive.reserve(16);
@@ -15,7 +15,7 @@ fn recycled_prefix_is_clean_after_reserve_growth() {
         }
         // These addresses belong to the old group, past its new logical end.
         for &slot in &old[2..] {
-            assert!(hive.get(slot).is_none());
+            assert!(hive.get_raw(slot).is_none());
         }
         hive.extend((10..16).map(T::from));
         assert_eq!(hive.capacity(), 16);
@@ -38,7 +38,7 @@ fn failed_default_keeps_a_recycled_group_empty() {
     hive.extend((0..7).map(Value));
     hive.clear();
     for start in [0, 4] {
-        assert!(catch_unwind(AssertUnwindSafe(|| hive.insert_with(|_| {}))).is_err());
+        assert!(catch_unwind(AssertUnwindSafe(|| hive.insert_with_raw(|_| {}))).is_err());
         assert_eq!(hive.len(), start);
         hive.extend((start..start + 4).map(|i| Value(i as u32)));
     }
@@ -53,17 +53,17 @@ fn spliced_partial_tails_keep_their_own_boundaries() {
     let mut src = Hive::try_new(limits).unwrap();
     dst.extend(0..5u32);
     dst.retain(|&x| x < 3);
-    let slots: Vec<_> = (10..24).map(|x| src.insert(x)).collect();
+    let slots: Vec<_> = (10..24).map(|x| src.insert_raw(x)).collect();
     src.retain(|&x| !matches!(x, 12 | 21 | 23));
     dst.splice(&mut src).unwrap();
     for i in [0, 3, 8, 10] {
         let expected: Vec<_> = (10 + i as u32..24)
             .filter(|x| !matches!(x, 12 | 21 | 23))
             .collect();
-        let suffix = dst.iter_from(slots[i]).unwrap();
+        let suffix = dst.iter_from_raw(slots[i]).unwrap();
         assert_eq!(suffix.len(), expected.len());
         assert!(suffix.eq(expected.iter()));
-        let suffix = dst.iter_mut_from(slots[i]).unwrap();
+        let suffix = dst.iter_mut_from_raw(slots[i]).unwrap();
         assert!(suffix.rev().map(|v| *v).eq(expected.into_iter().rev()));
     }
     dst.retain(|&x| x < 10);
@@ -75,14 +75,14 @@ fn spliced_partial_tails_keep_their_own_boundaries() {
 fn mixed_ends_keep_distinct_writable_slots_with_padding() {
     fn check<const N: usize>() {
         let mut hive = Hive::try_new(BlockCapacityLimits::new(5, 5)).unwrap();
-        let slots: Vec<_> = (0..14u8).map(|x| hive.insert([x; N])).collect();
+        let slots: Vec<_> = (0..14u8).map(|x| hive.insert_raw([x; N])).collect();
         for i in [0, 3, 4, 5, 7, 10, 13] {
-            unsafe { hive.erase(slots[i]) };
+            unsafe { hive.erase_raw(slots[i]) };
         }
         // The lookup address comes from a shared reference. The mutable
         // cursor must take its provenance from the group's allocation.
         let start = hive.iter().next().unwrap() as *const _;
-        let mut iter = hive.iter_mut_from(start).unwrap();
+        let mut iter = hive.iter_mut_from_raw(start).unwrap();
         let mut refs = Vec::new();
         while let Some(x) = iter.next() {
             refs.push(x);
@@ -108,8 +108,8 @@ fn over_aligned_zero_sized_elements_keep_distinct_addresses() {
     #[repr(align(64))]
     struct Zst;
     let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
-    let slots: Vec<_> = (0..8).map(|_| hive.insert(Zst)).collect();
-    unsafe { hive.erase(slots[2]) };
+    let slots: Vec<_> = (0..8).map(|_| hive.insert_raw(Zst)).collect();
+    unsafe { hive.erase_raw(slots[2]) };
     let refs: Vec<_> = hive.iter_mut().rev().collect();
     assert_eq!(refs.len(), 7);
     for (x, i) in refs.into_iter().zip([7, 6, 5, 4, 3, 1, 0]) {

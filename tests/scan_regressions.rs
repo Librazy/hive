@@ -296,16 +296,16 @@ fn clear_reuses_fragmented_blocks_and_existing_reserves() {
     let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
     hive.reserve(20);
     hive.clear();
-    let ptrs: Vec<_> = (0..11u8).map(|i| hive.insert(i)).collect();
+    let ptrs: Vec<_> = (0..11u8).map(|i| hive.insert_raw(i)).collect();
     hive.retain(|v| !matches!(*v, 0 | 2 | 4 | 5 | 9));
     // Leave the lookup hint pointing into the middle of the active chain.
-    assert_eq!(hive.get(ptrs[6]), Some(&6));
+    assert_eq!(hive.get_raw(ptrs[6]), Some(&6));
     hive.clear();
     hive.clear();
     assert_eq!(hive.capacity(), 20);
     assert!(hive.iter().next().is_none());
     for ptr in ptrs {
-        assert!(hive.get(ptr).is_none());
+        assert!(hive.get_raw(ptr).is_none());
     }
 
     // Exercise both insertion paths that promote reserved groups.

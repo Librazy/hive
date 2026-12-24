@@ -32,22 +32,22 @@ use hive::Hive;
 
 let mut hive = Hive::new();
 
-let a = hive.insert(10);
-let b = hive.insert(20);
-let c = hive.insert(30);
+let a = hive.insert_raw(10);
+let b = hive.insert_raw(20);
+let c = hive.insert_raw(30);
 
 for i in 0..1_000 {
-    hive.insert(i);
+    hive.insert_raw(i);
 }
 
 // Safe address lookup borrows the current occupant from the hive.
-assert_eq!(hive.get(a), Some(&10));
-assert_eq!(hive.get(b), Some(&20));
-assert_eq!(hive.get(c), Some(&30));
+assert_eq!(hive.get_raw(a), Some(&10));
+assert_eq!(hive.get_raw(b), Some(&20));
+assert_eq!(hive.get_raw(c), Some(&30));
 
 // erasure by raw pointer reuses the slot
-unsafe { hive.erase(b); }
-let reused = hive.insert(40);
+unsafe { hive.erase_raw(b); }
+let reused = hive.insert_raw(40);
 assert_eq!(reused, b);
 ```
 
@@ -55,11 +55,11 @@ See the [examples](./examples/) directory for more complete usage, including an 
 
 ## Features
 
-- **Stable addresses** — pointers returned by `insert` and `insert_mut` remain valid until the element is erased or a compaction operation such as `reshape`/`shrink_to_fit` moves elements.
+- **Stable addresses** — pointers returned by `insert_raw` and `insert_raw_mut` remain valid until the element is erased or a compaction operation such as `reshape`/`shrink_to_fit` moves elements.
 - **O(1) amortized insertion and erasure** — erased slots are immediately reused.
 - **Bidirectional iteration** — `iter`, `iter_mut`, and `IntoIterator`.
 - **Iterator jumps** — `nth` and `nth_back` skip whole blocks using live counts. Consuming iterators drop skipped values in order when `T` needs destruction.
-- **In-place construction** — `insert_with_uninit` and `insert_with_uninit_mut` using `MaybeUninit`.
+- **In-place construction** — `insert_with_uninit_raw` and `insert_with_uninit_raw_mut` using `MaybeUninit`.
 - **Erased-slot reuse** — an old address can select a replacement. Erased pointers must not be dereferenced.
 - **Bulk operations** — `insert_many`, `assign`, `assign_from_iter`, `Extend`, `FromIterator`.
 - **Stable sorting** — `sort` and `sort_by` keep occupied slot addresses stable while rearranging their values. A `sort_by` comparator should access elements through its arguments, which may refer to temporary scratch storage.
@@ -67,13 +67,13 @@ See the [examples](./examples/) directory for more complete usage, including an 
 - **Group splice** — `splice` transfers compatible source blocks without moving elements.
 - **Capacity management** — `reserve`, `trim_capacity`, `trim_capacity_to`, `shrink_to_fit`.
 - **Block limits** — configure minimum and maximum block sizes via `BlockCapacityLimits`; reshape at runtime.
-- **Checked address lookup** — `get`, `get_mut`, `iter_from` and `iter_mut_from` accept arbitrary raw pointers and return `None` on a miss.
+- **Checked address lookup** — `get_raw`, `get_raw_mut`, `iter_from_raw` and `iter_mut_from_raw` accept arbitrary raw pointers and return `None` on a miss.
 - **`no_std` compatible** — with `default-features = false`.
 
 ## Looking up an address from FFI
 
 Given a valid borrow of the hive, pass the foreign pointer directly to
-`hive.get(ptr)`. Use the returned reference to access the value. Hive checks
+`hive.get_raw(ptr)`. Use the returned reference to access the value. Hive checks
 the address against occupied slots without dereferencing the incoming pointer.
 
 A match identifies the current occupant. If you need to authenticate a handle
@@ -101,7 +101,7 @@ cargo +nightly test --features allocator_api
 - `reserve(additional)` follows Rust collection semantics (additional capacity), not C++ total-capacity semantics.
 - `splice` returns `Result<(), IncompatibleSplice>` instead of throwing when source block capacities are incompatible with the destination limits.
 - No public C++-style iterator handle with ordering comparisons.
-- Use `nth` or `nth_back` to skip and yield a value. To measure distance to the end from a live pointer, `iter_from` and `iter_mut_from` compute the remaining length (including that slot) using block counts. Once constructed, the iterator reports `len()` in constant time.
+- Use `nth` or `nth_back` to skip and yield a value. To measure distance to the end from a live pointer, `iter_from_raw` and `iter_mut_from_raw` compute the remaining length (including that slot) using block counts. Once constructed, the iterator reports `len()` in constant time.
 - Range erasure by iterator pair and `merge` are not currently exposed.
 
 ## Benchmarks

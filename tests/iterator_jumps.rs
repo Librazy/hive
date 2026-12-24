@@ -24,7 +24,7 @@ fn check_jumps(h: &mut Hive<u8>, expected: &[u8]) {
 fn jumps_and_suffix_lengths_match_slice_iterators() {
     let mut h = Hive::try_new(BlockCapacityLimits::new(7, 7)).unwrap();
     check_jumps(&mut h, &[]);
-    let pointers: Vec<_> = (0..40u8).map(|x| h.insert(x)).collect();
+    let pointers: Vec<_> = (0..40u8).map(|x| h.insert_raw(x)).collect();
     let mut expected: Vec<_> = (0..40u8).collect();
     check_jumps(&mut h, &expected);
 
@@ -32,20 +32,20 @@ fn jumps_and_suffix_lengths_match_slice_iterators() {
     for i in [
         0, 1, 5, 6, 9, 14, 15, 16, 17, 18, 19, 20, 28, 29, 34, 36, 39,
     ] {
-        unsafe { h.erase(pointers[i]) };
+        unsafe { h.erase_raw(pointers[i]) };
         expected.retain(|&x| x != i as u8);
     }
     check_jumps(&mut h, &expected);
     for (i, &value) in expected.iter().enumerate() {
         let p = pointers[value as usize];
-        let mut iter = h.iter_from(p).unwrap();
+        let mut iter = h.iter_from_raw(p).unwrap();
         let mut reference = expected[i..].iter();
         assert_eq!(iter.len(), reference.len());
         assert_eq!(iter.nth(6), reference.nth(6));
         assert_eq!(iter.nth_back(3), reference.nth_back(3));
         assert!(iter.eq(reference));
 
-        let mut iter = h.iter_mut_from(p).unwrap();
+        let mut iter = h.iter_mut_from_raw(p).unwrap();
         assert_eq!(iter.len(), expected.len() - i);
         assert_eq!(iter.nth_back(iter.len() - 1).map(|v| *v), Some(value));
         assert_eq!(iter.next(), None);
@@ -63,12 +63,12 @@ fn mutable_jumps_across_spliced_blocks_yield_disjoint_slots() {
     let limits = BlockCapacityLimits::new(6, 6);
     let mut h = Hive::try_new(limits).unwrap();
     let mut other = Hive::try_new(limits).unwrap();
-    let start = h.insert(0u32);
+    let start = h.insert_raw(0u32);
     h.extend(1..9);
     other.extend(9..35);
     h.splice(&mut other).unwrap();
 
-    let mut iter = h.iter_mut_from(start).unwrap();
+    let mut iter = h.iter_mut_from_raw(start).unwrap();
     assert_eq!(iter.len(), 35);
     let first = iter.next().unwrap();
     let last = iter.next_back().unwrap();
