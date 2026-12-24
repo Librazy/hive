@@ -1,5 +1,5 @@
-//! The only safe way to acquire an Element is a fresh insertion through
-//! this exclusive view. For the entire original borrow, operations here
+//! Only fresh insertions through the exclusive views can issue an Element.
+//! For the entire original borrow, operations here
 //! may touch metadata, vacant slots and new values, but must leave every
 //! other live slot alone. This applies on unwind and during callbacks too.
 //! Never expose the backing hive, even by consuming the view. Handles and
@@ -246,8 +246,9 @@ impl<'h, T, A: Allocator + Clone> StableAccess<'h, T, A> {
     /// Erases an element by address, including one inserted before this view.
     ///
     /// # Safety
-    /// Uphold [`Hive::erase_raw`]. No live handle or reference, including a
-    /// reference obtained by consuming a handle, may access the target.
+    /// Uphold [`Hive::erase_raw`]. There must be no outstanding handle or
+    /// reference to the target, including references obtained by consuming
+    /// a handle. For a live handle, use [`Self::erase`] instead.
     pub unsafe fn erase_raw(&mut self, ptr: *const T) {
         unsafe { self.hive.erase_raw(ptr) }
     }
@@ -267,7 +268,8 @@ impl<'h, T, A: Allocator + Clone> StableAccess<'h, T, A> {
         self.hive.trim_capacity();
     }
 
-    /// Releases unused blocks while retaining at least the requested capacity.
+    /// Releases whole empty groups as in [`Hive::trim_capacity_to`].
+    /// Capacity can fall below the target. Live elements stay in place.
     pub fn trim_capacity_to(&mut self, capacity: usize) {
         self.hive.trim_capacity_to(capacity);
     }

@@ -1,7 +1,7 @@
 //! Using `hive` as an object pool — a particle system simulation.
 //!
 //! Key properties that make hive a natural object pool:
-//! - Stable `*const T` handles for O(1) deallocation (Vec<Option<T>> refs invalidate on grow)
+//! - Unique handles allow safe erasure while other elements stay borrowed
 //! - Erased memory immediately reused for new allocations (no free_list bookkeeping)
 //! - Fast iteration over only *active* objects (no `is_some()` checks per slot)
 //! - No per-element discriminant overhead (Vec<Option<T>> adds padding/discriminant)
@@ -53,12 +53,8 @@ impl HivePool {
             pool: Hive::with_capacity(cap),
         }
     }
-    /// Spawn — returns a stable raw pointer
-    fn spawn(&mut self, x: f64, y: f64, vx: f64, vy: f64) -> *const Particle {
-        self.pool.insert_raw(Particle::spawn(x, y, vx, vy))
-    }
-    unsafe fn despawn(&mut self, p: *const Particle) {
-        self.pool.erase_raw(p);
+    fn spawn(&mut self, x: f64, y: f64, vx: f64, vy: f64) {
+        self.pool.insert(Particle::spawn(x, y, vx, vy));
     }
     #[allow(dead_code)]
     fn active(&self) -> usize {
@@ -141,7 +137,7 @@ fn main() {
     );
 
     let mut total_despawned = 0;
-    for _frame in 0..60 {
+    for _frame in 0..120 {
         let despawned = simulate_hive(&mut pool, 0.016);
         total_despawned += despawned;
         for i in 0..despawned {
@@ -149,7 +145,7 @@ fn main() {
         }
     }
     println!(
-        "Despawned {total_despawned} over 60 frames, {} still active\n",
+        "Despawned {total_despawned} over 120 frames, {} still active\n",
         pool.active()
     );
 
@@ -174,28 +170,31 @@ fn main() {
     // 2. Erase + re-insert cycles (shows memory reuse advantage)
     let start = Instant::now();
     let mut h = HivePool::new(N);
-    let mut ptrs: Vec<*const Particle> = (0..N).map(|i| h.spawn(i as f64, 0.0, 0.0, 0.0)).collect();
+    let mut view = h.pool.stable_access();
+    let mut handles: Vec<_> = (0..N)
+        .map(|i| Some(view.insert(Particle::spawn(i as f64, 0.0, 0.0, 0.0))))
+        .collect();
     for _ in 0..10 {
-        for i in (0..N).step_by(3) {
-            unsafe {
-                h.despawn(ptrs[i]);
-            }
+        for handle in handles.iter_mut().step_by(3) {
+            view.erase(handle.take().unwrap()).unwrap();
         }
         for i in (0..N).step_by(3) {
-            ptrs[i] = h.spawn(i as f64, 0.0, 0.0, 0.0);
+            // The replacement may occupy a different particle's old slot.
+            handles[i] = Some(view.insert(Particle::spawn(i as f64, 0.0, 0.0, 0.0)));
         }
     }
+    assert_eq!(view.len(), N);
     println!("Erase/insert {N}: Hive {:>8.2?}", start.elapsed());
 
     let start = Instant::now();
     let mut v = VecPool::new(N);
-    let idxs: Vec<usize> = (0..N).map(|i| v.spawn(i as f64, 0.0, 0.0, 0.0)).collect();
+    let mut idxs: Vec<usize> = (0..N).map(|i| v.spawn(i as f64, 0.0, 0.0, 0.0)).collect();
     for _ in 0..10 {
         for &idx in idxs.iter().step_by(3) {
             v.despawn(idx);
         }
         for i in (0..N).step_by(3) {
-            v.spawn(i as f64, 0.0, 0.0, 0.0);
+            idxs[i] = v.spawn(i as f64, 0.0, 0.0, 0.0);
         }
     }
     println!("Erase/insert {N}: Vec  {:>8.2?}", start.elapsed());

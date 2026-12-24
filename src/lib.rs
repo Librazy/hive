@@ -14,28 +14,39 @@
 //! use hive::Hive;
 //!
 //! let mut hive = Hive::new();
-//! let a = hive.insert_raw(10);
-//! let b = hive.insert_raw(20);
+//! *hive.insert(1) += 1; // A short ordinary borrow
 //!
-//! unsafe { hive.erase_raw(b); }
-//! let reused = hive.insert_raw(30);
-//! assert_eq!(reused, b); // erased slot is reused
+//! let mut view = hive.stable_access();
+//! let mut a = view.insert(10);
+//! let b = view.insert(20);
+//! let r = &mut *a;
+//! view.insert_many(0..1_000);
+//! view.erase(b).unwrap(); // Consumes b and drops its value in place
+//! *r += 1;
+//!
+//! assert_eq!(*a, 11);
+//! assert_eq!(hive.len(), 1_002);
 //! ```
 //!
-//! # Pointer stability
+//! # Choosing how to borrow
 //!
-//! Raw pointers returned by [`insert_raw`](Hive::insert_raw) and
-//! [`insert_raw_mut`](Hive::insert_raw_mut) remain valid until the corresponding element
-//! is erased or an operation explicitly compacts/reallocates groups, such as
-//! [`reshape`](Hive::reshape) or some [`shrink_to_fit`](Hive::shrink_to_fit)
-//! calls. Inserting new elements never moves existing ones.
+//! - [`Hive::insert`] returns a short-lived mutable reference.
+//! - [`Hive::stable_access`] issues unique [`Element`] handles. Dropping a
+//!   handle leaves the element in place. [`StableAccess::erase`] consumes it
+//!   and destroys the value. Use [`Hive::retain_mut`] to edit and filter a hive.
+//! - [`PinnedHive`] pins values through in-place destruction. [`PinnedAccess`]
+//!   can issue multiple pinned handles. Pinning itself needs no feature flag.
+//! - [`Pool`] gives each [`Pooled`] guard responsibility for destroying its value.
 //!
-//! # Safety around erasure
+//! # Raw access
 //!
-//! [`erase_raw`](Hive::erase_raw) takes a `*const T` rather than `&T` or `&mut T` to
-//! avoid Stacked/Tree Borrows protector violations — the function overwrites
-//! erased-slot memory for the free-list. The caller must ensure no Rust
-//! references (`&T` or `&mut T`) to the same element are live.
+//! [`Hive::insert_raw`] and [`Hive::insert_raw_mut`] return pointers without a
+//! borrow. Insertions, erasures of other values and trimming unused capacity
+//! preserve live addresses. Compaction can invalidate all pointers, and sorting
+//! can change the occupant of a slot. [`Hive::get_raw`] safely checks any address
+//! without dereferencing the input pointer. A reused address can select a
+//! replacement. [`Hive::erase_raw`] is unsafe and requires a pointer to the
+//! current live element and exclusive access to it.
 //!
 //! # Crate features
 //!
@@ -43,7 +54,7 @@
 //! |---|---|---|
 //! | `std` | Yes | Enables `std` support (disabling gives `no_std` + `alloc`) |
 //! | `allocator_api` | No | Unlocks custom allocator support via the `Allocator` trait |
-//! | `pin-init` | No | Enables in-place initialization for `Unpin` values in `Hive` and pinned pool guards |
+//! | `pin-init` | No | Enables in-place initialization in both collections and their views, plus pinned pool guards |
 //!
 //! # Toolchain support
 //!
@@ -55,9 +66,8 @@
 //!
 //! # Object pools
 //!
-//! [`Pool<T>`] offers a safe, restricted wrapper around `Hive` that hands out
-//! [`Pooled`] guards instead of raw pointers. It is appropriate when the caller
-//! does not need direct index-based access or fine-grained iteration.
+//! [`Pool<T>`] supports independent insertion and guard destruction through
+//! a shared borrow of the pool.
 //!
 #![cfg_attr(
     feature = "std",

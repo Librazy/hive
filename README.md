@@ -6,64 +6,102 @@ A Rust port of [`plf::hive`](https://github.com/mattreecebentley/plf_hive), the 
 
 `Hive<T>` stores elements across multiple memory blocks and tracks erased slots via a skipfield. Insertions reuse erased slots, so element addresses remain stable across insertions and across erasure of other elements. Operations that explicitly compact or reshape blocks may invalidate pointers. This makes `Hive` well-suited for object pools, entity-component systems, particle systems, and workloads that need stable references with frequent insertion and erasure.
 
-Builds on stable Rust by default. Shared, mutable and consuming iterators
-process whole blocks in `fold`, including through `for_each` and `map(...).sum()`.
-For example, `iter().skip(n).fold(...)` uses `nth` to jump over the prefix
-and scans the remaining blocks. Consuming iterators still drop skipped values
-in order when needed.
-
-Hive also specializes `try_fold` and thus `try_for_each` when the compiler
-supports the `Try` trait. A short circuit leaves the iterator positioned
-after the item that stopped the fold.
-
-If you restrict nightly features with Cargo's `-Zallow-features` and the
-allowlist excludes `try_trait_v2`, set `HIVE_DISABLE_OPTIMIZED_TRAVERSAL=1`
-to disable the `try_fold` override. Block-wise `fold` remains available.
-
 ## Getting Started
 
-```toml
-[dependencies]
-hive = "0.1"
-```
+Run `cargo run --example basic` from the checkout to try the collection.
 
 ```rust
 use hive::Hive;
 
 let mut hive = Hive::new();
+*hive.insert(1) += 1; // A short ordinary borrow
 
-let a = hive.insert_raw(10);
-let b = hive.insert_raw(20);
-let c = hive.insert_raw(30);
+let mut view = hive.stable_access();
+let mut a = view.insert(10);
+let b = view.insert(20);
+let r = &mut *a;
+view.insert_many(0..1_000);
+view.erase(b).unwrap(); // Consumes b and drops its value in place
+*r += 1;
 
-for i in 0..1_000 {
-    hive.insert_raw(i);
-}
-
-// Safe address lookup borrows the current occupant from the hive.
-assert_eq!(hive.get_raw(a), Some(&10));
-assert_eq!(hive.get_raw(b), Some(&20));
-assert_eq!(hive.get_raw(c), Some(&30));
-
-// erasure by raw pointer reuses the slot
-unsafe { hive.erase_raw(b); }
-let reused = hive.insert_raw(40);
-assert_eq!(reused, b);
+assert_eq!(*a, 11);
+assert_eq!(hive.len(), 1_002);
 ```
 
-See the [examples](./examples/) directory for more complete usage, including an object pool and a safe wrapper API.
+## Choosing an interface
+
+| Goal | API | Lifetime |
+|---|---|---|
+| Edit a newly inserted value | `Hive::insert` returns `&mut T` | Borrows the collection until the last use |
+| Keep direct access across insertions | `StableAccess::insert` returns `Element<'_, T>` | Borrows the owner independently of individual view calls |
+| Keep a value pinned until destruction | `PinnedHive::insert` returns `Pin<&mut T>` | The owner maintains the pin after the borrow ends |
+| Keep several pinned handles | `PinnedAccess::insert` returns `Pin<Element<'_, T>>` | Acquire the view with `pinned_access()` |
+| Destroy on guard drop | `Pool::insert` or `SyncPool::insert` | Each guard controls its own value's lifetime |
+
+Dropping an `Element` leaves the value in the hive. To destroy it, pass the
+handle to its view's `erase`. A different hive returns the handle in `Err`.
+Each handle is unique. Calling `into_ref` or `into_mut` consumes an ordinary
+handle and trades its erase capability for a reference. Even if the view
+is dropped first, the original hive stays borrowed through the last use of
+its handles and references. To update and remove existing elements in one
+pass, use `Hive::retain_mut`.
+
+See the [particle simulation](examples/object_pool.rs), [pool guards](examples/safe_object_pool.rs)
+and [pinned future and self-referential value](examples/pinned.rs).
+
+## Stability rules
+
+**A view keeps every other live slot in place when inserting or erasing an
+element.** The owner may perform additional operations once all borrows end.
+Ordinary mutable access allows the caller to replace a value. Only a pinned
+owner enforces pinning for `!Unpin` values through destruction.
+
+| Operation | Effect on existing slots |
+|---|---|
+| Insert, extend, reserve, trim unused capacity | Live slots stay in place |
+| Erase, retain, deduplicate | Removed values are destroyed. Survivors stay in place |
+| Clear, assign, drop | Original values are destroyed |
+| Splice | Source blocks and their live slots transfer to the destination |
+| Sort | Slot addresses survive. Values can move to scratch storage and return in different slots |
+| Reshape, shrink to fit | If compaction occurs, it moves all live elements and invalidates their old pointers |
+
+A raw pointer carries no borrow. Respect aliasing and provenance on every
+access. After erasure, `get_raw` may find a replacement at the same address.
+Use a fresh pointer to erase that replacement. During sorting, access elements
+only through the comparator arguments. The borrowing views exclude iteration
+because filling holes changes the range that iterators traverse.
+
+## Migrating pointer callers
+
+The pre-publication API changed without compatibility aliases. Safe
+`insert`, `emplace`, and `insert_with` now return `&mut T`, which coerces
+to `&T`. Successful `Hive::insert_pin_init` returns an ordinary mutable
+reference and requires `T: Unpin`. Use these explicit names to keep raw access.
+
+| Previous methods | Raw methods |
+|---|---|
+| `insert`, `insert_mut` | `insert_raw`, `insert_raw_mut` |
+| `emplace`, `emplace_mut` | `emplace_raw`, `emplace_raw_mut` |
+| `insert_with`, `insert_with_mut` | `insert_with_raw`, `insert_with_raw_mut` |
+| `insert_with_uninit`, `insert_with_uninit_mut` | `insert_with_uninit_raw`, `insert_with_uninit_raw_mut` |
+| `insert_pin_init`, `insert_pin_init_mut` | `insert_pin_init_raw`, `insert_pin_init_raw_mut` |
+| `erase`, `get`, `get_mut` | `erase_raw`, `get_raw`, `get_raw_mut` |
+| `iter_from`, `iter_mut_from` | `iter_from_raw`, `iter_mut_from_raw` |
+
+The four address lookups remain safe. The `raw` suffix describes their pointer
+argument. `erase_raw` is unsafe and requires exclusive access to a live element.
+The stable and pinned views restrict access to protect outstanding handles.
 
 ## Features
 
-- **Stable addresses** — pointers returned by `insert_raw` and `insert_raw_mut` remain valid until the element is erased or a compaction operation such as `reshape`/`shrink_to_fit` moves elements.
-- **O(1) amortized insertion and erasure** — erased slots are immediately reused.
+- **Stable addresses** — inserting and erasing other elements preserves live slot addresses. See [stability rules](#stability-rules) for raw access and compaction.
+- **Amortized O(1) insertion** — vacant slots are reused. Targeted erasure locates the block using a cached hint and can scan the block list.
 - **Bidirectional iteration** — `iter`, `iter_mut`, and `IntoIterator`.
 - **Iterator jumps** — `nth` and `nth_back` skip whole blocks using live counts. Consuming iterators drop skipped values in order when `T` needs destruction.
 - **In-place construction** — `insert_with_uninit_raw` and `insert_with_uninit_raw_mut` using `MaybeUninit`.
-- **Erased-slot reuse** — an old address can select a replacement. Erased pointers must not be dereferenced.
 - **Bulk operations** — `insert_many`, `assign`, `assign_from_iter`, `Extend`, `FromIterator`.
 - **Stable sorting** — `sort` and `sort_by` keep occupied slot addresses stable while rearranging their values. A `sort_by` comparator should access elements through its arguments, which may refer to temporary scratch storage.
-- **Retain and deduplicate** — `retain`, `unique`, `unique_by`.
+- **Retain and deduplicate** — `retain`, `retain_mut`, `unique`, `unique_by`.
 - **Group splice** — `splice` transfers compatible source blocks without moving elements.
 - **Capacity management** — `reserve`, `trim_capacity`, `trim_capacity_to`, `shrink_to_fit`.
 - **Block limits** — configure minimum and maximum block sizes via `BlockCapacityLimits`; reshape at runtime.
@@ -80,13 +118,29 @@ A match identifies the current occupant. If you need to authenticate a handle
 or detect replacement after slot reuse, check an independent ID or generation.
 Foreign code must respect the hive borrow and avoid conflicting access.
 
+## Toolchain support
+
+Builds on stable Rust by default. Shared, mutable and consuming iterators
+process whole blocks in `fold`, including through `for_each` and `map(...).sum()`.
+For example, `iter().skip(n).fold(...)` uses `nth` to jump over the prefix
+and scans the remaining blocks. Consuming iterators still drop skipped values
+in order when needed.
+
+Hive also specializes `try_fold` and thus `try_for_each` when the compiler
+supports the `Try` trait. A short circuit leaves the iterator positioned
+after the item that stopped the fold.
+
+If you restrict nightly features with Cargo's `-Zallow-features` and the
+allowlist excludes `try_trait_v2`, set `HIVE_DISABLE_OPTIMIZED_TRAVERSAL=1`
+to disable the `try_fold` override. Block-wise `fold` remains available.
+
 ## Crate Features
 
 | Feature | Default | Description |
 |---|---|---|
 | `std` | Yes | Enables `std` support (disabling gives `no_std` + `alloc`) |
 | `allocator_api` | No | Unlocks custom allocator support (Rust 1.100+ or nightly) |
-| `pin-init` | No | Enables in-place initialization for `Unpin` values in `Hive` and pinned guards in `Pool` and `SyncPool` |
+| `pin-init` | No | Enables fallible in-place initialization in both collections and their views, plus pinned pool guards |
 
 Default builds use the crate's stable-compatible global allocator shim. Enable
 `allocator_api` only when you need Rust's `Allocator` trait and custom
@@ -110,7 +164,8 @@ cargo +nightly test --features allocator_api
 cargo bench -p hive-benches --bench comparison
 ```
 
-Benchmarks compare `Hive` against `Vec`, `VecDeque`, and `LinkedList`.
+The `element_access` group compares raw pointers, ordinary references, handles and pins.
+Other benchmarks compare `Hive` against `Vec`, `VecDeque`, and `LinkedList`.
 The unpublished `hive-benches` package keeps benchmark dependencies out of
 the library. Add `--features pin-init` to include in-place initializers.
 
@@ -132,7 +187,7 @@ cargo test
 Use Rust 1.100+ or nightly for feature combinations that include `allocator_api`:
 
 ```sh
-cargo +nightly clippy --all-targets --all-features -- -D warnings
+cargo +nightly clippy --workspace --all-targets --all-features -- -D warnings
 cargo +nightly test --all-features
 ```
 

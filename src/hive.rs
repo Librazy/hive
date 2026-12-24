@@ -1,4 +1,4 @@
-//! A bucket-based, unordered container with stable references and O(1) insertion/erasure.
+//! A bucket-based, unordered container with stable slots and amortized O(1) insertion.
 //!
 //! This module provides [`Hive<T>`], the core data structure of this crate, along
 //! with the supporting types [`BlockCapacityLimits`] and
@@ -17,9 +17,10 @@
 //! found it is reused immediately. Otherwise, the element is appended to the
 //! tail group (allocating a new group if the tail is full).
 //!
-//! # Stable pointers
+//! # Stable access
 //!
-//! Inserting or erasing other elements preserves live slot addresses.
+//! Use [`Hive::stable_access`] to hold direct access across insertions
+//! and erasures of other elements.
 //! Compaction during [`reshape`](Hive::reshape) or [`shrink_to_fit`](Hive::shrink_to_fit)
 //! invalidates pointers to all live elements. See [pointer stability](Hive#pointer-stability).
 
@@ -94,8 +95,9 @@ impl BlockCapacityLimits {
 
 /// A bucket-based, unordered container with stable element addresses.
 ///
-/// `Hive<T>` supports O(1) amortized insertion and erasure, immediate reuse of
-/// erased slots, and bidirectional iteration. It is a Rust port of the C++
+/// `Hive<T>` supports amortized O(1) insertion, immediate slot reuse and
+/// bidirectional iteration. Targeted erasure may scan the group list to find
+/// the slot. This is a Rust port of the C++
 /// `plf::hive` container proposed as `std::hive` in [P0447](https://wg21.link/p0447).
 ///
 /// # Type parameters
@@ -111,6 +113,7 @@ impl BlockCapacityLimits {
 /// compacts the hive, all live elements move and their old pointers become
 /// invalid. Use [`trim_capacity`](Hive::trim_capacity) to release empty
 /// groups while preserving live pointers.
+/// A stable address alone does not authorize access through a raw pointer.
 ///
 /// [`sort`](Hive::sort) and [`sort_by`](Hive::sort_by) preserve occupied slot
 /// addresses while rearranging the values in those slots. A saved pointer
@@ -124,12 +127,11 @@ impl BlockCapacityLimits {
 /// use hive::Hive;
 ///
 /// let mut hive = Hive::new();
-/// let a = hive.insert_raw(10);
-/// let b = hive.insert_raw(20);
-///
-/// unsafe { hive.erase_raw(b); }
-/// let reused = hive.insert_raw(30);
-/// assert_eq!(reused, b); // erased slot reused immediately
+/// let mut view = hive.stable_access();
+/// let a = view.insert(10);
+/// let b = view.insert(20);
+/// view.erase(b).unwrap();
+/// assert_eq!(*a, 10);
 /// ```
 pub struct Hive<T, A: Allocator = Global> {
     head: Option<NonNull<Group<T, A>>>,
@@ -897,9 +899,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 
     /// Inserts an element and returns a stable raw pointer to it.
     ///
-    /// Inserting or erasing other elements preserves this address. See
-    /// [pointer stability](Hive#pointer-stability) for the effects of
-    /// erasure, compaction and sorting.
+    /// The pointer does not keep the hive borrowed. Inserting or removing
+    /// other elements preserves this slot. Erasure ends the value's lifetime,
+    /// compaction can invalidate the pointer and sorting can replace the
+    /// occupant. See [pointer stability](Hive#pointer-stability).
     ///
     /// # Examples
     ///
@@ -908,7 +911,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// let mut hive = Hive::new();
     /// let p = hive.insert_raw(42);
-    /// unsafe { assert_eq!(*p, 42); }
+    /// assert_eq!(hive.get_raw(p), Some(&42));
     /// ```
     pub fn insert_raw(&mut self, value: T) -> *const T {
         self.insert_raw_mut(value)
@@ -954,8 +957,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// returning a stable pointer.
     ///
     /// Unlike [`insert_with_uninit_raw`](Hive::insert_with_uninit_raw), this method is
-    /// safe: `f` receives an initialized `&mut T`. If `f` panics, the default
-    /// value remains in the hive and will be dropped when the hive is.
+    /// safe because `f` receives an initialized `&mut T`. If `f` panics, the
+    /// value stays in the hive with any changes already made.
     pub fn insert_with_raw<F>(&mut self, f: F) -> *const T
     where
         T: Default,
@@ -1059,7 +1062,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// The pointer remains stable across insertions and erasure of other
     /// elements. Compaction during [`reshape`](Self::reshape) or
     /// [`shrink_to_fit`](Self::shrink_to_fit) can move the value.
-    /// Use a pool's pinned guard for values that need to remain pinned.
+    /// Use [`crate::PinnedHive`] or a pinned pool guard for `!Unpin` values.
     ///
     /// ```compile_fail
     /// use core::{convert::Infallible, marker::PhantomPinned};
@@ -1858,8 +1861,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 
     /// Visits each element in iteration order and keeps it if `f` returns true.
     ///
-    /// Erasure starts after the last predicate call. If the predicate panics,
-    /// mutations already made persist and no elements have been erased.
+    /// Surviving elements stay in their original slots. If the predicate panics,
+    /// mutations already made are preserved. The current and unvisited elements
+    /// remain in the hive.
     ///
     /// ```
     /// let mut h: hive::Hive<_> = (1..=3).collect();
