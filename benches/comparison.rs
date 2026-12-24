@@ -2,7 +2,7 @@ use criterion::measurement::WallTime;
 use criterion::{
     criterion_group, criterion_main, BatchSize, BenchmarkGroup, BenchmarkId, Criterion, Throughput,
 };
-use hive::{BlockCapacityLimits, Hive};
+use hive::{BlockCapacityLimits, Hive, PinnedHive};
 use std::collections::{LinkedList, VecDeque};
 #[cfg(feature = "pin-init")]
 use std::convert::Infallible;
@@ -968,6 +968,115 @@ fn bench_hive_sort(c: &mut Criterion) {
     group.finish();
 }
 
+// Match capacity and black-box each result so creating a handle cannot
+// disappear even when the benchmark does not retain it.
+fn bench_element_access(c: &mut Criterion) {
+    const N: usize = 4096;
+    let mut group = c.benchmark_group("element_access");
+    group.throughput(Throughput::Elements(N as u64));
+    group.bench_function("insert_raw", |b| {
+        b.iter_with_large_drop(|| {
+            let mut h = Hive::with_capacity(N);
+            for i in 0..N {
+                black_box(h.insert_raw(i));
+            }
+            h
+        })
+    });
+    group.bench_function("insert_ref", |b| {
+        b.iter_with_large_drop(|| {
+            let mut h = Hive::with_capacity(N);
+            for i in 0..N {
+                black_box(h.insert(i));
+            }
+            h
+        })
+    });
+    group.bench_function("insert_handle", |b| {
+        b.iter_with_large_drop(|| {
+            let mut h = Hive::with_capacity(N);
+            let mut view = h.stable_access();
+            for i in 0..N {
+                black_box(view.insert(i));
+            }
+            h
+        })
+    });
+    group.bench_function("insert_pin", |b| {
+        b.iter_with_large_drop(|| {
+            let mut h = PinnedHive::with_capacity(N);
+            for i in 0..N {
+                black_box(h.insert(i));
+            }
+            h
+        })
+    });
+    group.bench_function("insert_pin_handle", |b| {
+        b.iter_with_large_drop(|| {
+            let mut h = PinnedHive::with_capacity(N);
+            let mut view = h.pinned_access();
+            for i in 0..N {
+                black_box(view.insert(i));
+            }
+            h
+        })
+    });
+
+    let mut raw = Hive::with_capacity(N);
+    let ptrs: Vec<_> = (0..N).map(|i| raw.insert_raw(i)).collect();
+    let mut h = Hive::with_capacity(N);
+    let mut view = h.stable_access();
+    let handles: Vec<_> = (0..N).map(|i| view.insert(i)).collect();
+    group.bench_function("read_raw", |b| {
+        b.iter(|| {
+            // SAFETY: The original elements remain live and unmodified.
+            black_box(&ptrs)
+                .iter()
+                .map(|&p| unsafe { *p })
+                .sum::<usize>()
+        })
+    });
+    group.bench_function("read_handle", |b| {
+        b.iter(|| black_box(&handles).iter().map(|v| **v).sum::<usize>())
+    });
+
+    // Time only destruction. The handles borrow the hive, so construct
+    // and consume them in the same iteration instead of returning a batch.
+    group.bench_function("erase_raw", |b| {
+        let mut h = Hive::with_capacity(N);
+        b.iter_custom(|iters| {
+            let mut elapsed = Duration::ZERO;
+            for _ in 0..iters {
+                let ptrs: Vec<_> = (0..N).map(|i| h.insert_raw(i)).collect();
+                let start = std::time::Instant::now();
+                for p in black_box(ptrs) {
+                    // SAFETY: Each fresh slot is erased once.
+                    unsafe { h.erase_raw(p) };
+                }
+                elapsed += start.elapsed();
+            }
+            elapsed
+        });
+    });
+    group.bench_function("erase_handle", |b| {
+        let mut h = Hive::with_capacity(N);
+        b.iter_custom(|iters| {
+            let mut elapsed = Duration::ZERO;
+            for _ in 0..iters {
+                let mut v = h.stable_access();
+                let handles: Vec<_> = (0..N).map(|i| v.insert(i)).collect();
+                let start = std::time::Instant::now();
+                for handle in black_box(handles) {
+                    v.erase(handle).unwrap();
+                }
+                elapsed += start.elapsed();
+            }
+            elapsed
+        });
+    });
+    group.finish();
+}
+
 fn bench_pointer_access(c: &mut Criterion) {
     let mut hive = Hive::with_capacity(LARGE_N);
     let ptrs: Vec<*const u64> = (0..LARGE_N as u64).map(|i| hive.insert_raw(i)).collect();
@@ -1012,6 +1121,7 @@ criterion_group! {
         bench_hive_erasure_scaling,
         bench_iterator_jumps,
         bench_mixed_stable_reference,
+        bench_element_access,
         bench_pointer_access,
         bench_group_layout
 }
