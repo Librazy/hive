@@ -85,10 +85,12 @@ mod skipfield;
 
 pub mod hive;
 mod iter;
+mod pinned;
 pub mod pool;
 
 pub use access::{Element, StableAccess};
 pub use hive::{BlockCapacityLimits, Hive, IncompatibleSplice, InvalidBlockCapacityLimits};
+pub use pinned::{PinnedAccess, PinnedHive};
 pub use pool::{Pool, Pooled};
 #[cfg(feature = "std")]
 pub use pool::{SyncPool, SyncPooled};

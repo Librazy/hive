@@ -45,9 +45,10 @@ pub struct Element<'h, T> {
 }
 
 impl<'h, T> Element<'h, T> {
-    // SAFETY: ptr must come from a fresh insertion in a hive exclusively
-    // borrowed for 'h. Issue exactly one handle for that slot.
-    unsafe fn new(ptr: *mut T) -> Self {
+    /// # Safety
+    /// The caller must own the fresh slot exclusively for 'h and issue
+    /// exactly one handle. Only the restricted views may construct handles.
+    pub(crate) unsafe fn new(ptr: *mut T) -> Self {
         Self {
             ptr: NonNull::new(ptr).expect("null hive slot"),
             borrow: PhantomData,

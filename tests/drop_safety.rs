@@ -736,3 +736,24 @@ fn panicking_data_allocation_releases_header() {
     assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
     assert_eq!(hive.capacity(), 0);
 }
+
+#[test]
+fn handles_and_pins_allocate_only_the_preallocated_group() {
+    let alloc = counting_allocator();
+    let mut h = Hive::new_in(alloc.clone());
+    h.reserve(32);
+    let mut pinned = hive::PinnedHive::with_capacity_in(32, alloc.clone());
+    // One header and one data block per hive.
+    assert_eq!(alloc.blocks.load(Ordering::SeqCst), 4);
+    let mut view = h.stable_access();
+    let mut pins = pinned.pinned_access();
+    let handles: Vec<_> = (0..32).map(|i| (view.insert(i), pins.insert(i))).collect();
+    assert_eq!(alloc.blocks.load(Ordering::SeqCst), 4);
+    for (item, pin) in handles {
+        view.erase(item).unwrap();
+        pins.erase(pin).unwrap();
+    }
+    drop(h);
+    drop(pinned);
+    assert_eq!(alloc.blocks.load(Ordering::SeqCst), 0);
+}

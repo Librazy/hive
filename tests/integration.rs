@@ -2164,3 +2164,31 @@ fn retain_mut_defers_erasure_until_all_predicates_return() {
     });
     assert!(h.iter().copied().eq([12, 14, 16, 20, 22, 24]));
 }
+
+#[cfg(feature = "pin-init")]
+#[test]
+fn pinned_hive_initializes_in_place_and_rolls_back_errors() {
+    let mut h = hive::PinnedHive::new();
+    h.insert_pin_init(NeedPin::new(1))
+        .unwrap()
+        .as_ref()
+        .verify();
+    let mut v = h.pinned_access();
+    let a = v.insert_pin_init(NeedPin::new(2)).unwrap();
+    let b = v.insert_pin_init(NeedPin::new(3)).unwrap();
+    let addr = b.address;
+    v.erase(b).unwrap();
+    let failed = v.insert_pin_init(init_from_closure(
+        |slot: PinUninit<'_, NeedPin>| -> InitResult<'_, NeedPin, ()> { Err(slot.init_err(())) },
+    ));
+    assert!(failed.is_err());
+    assert_eq!(v.len(), 2);
+    let c = v.insert_pin_init(NeedPin::new(4)).unwrap();
+    assert_eq!(c.address, addr);
+    a.as_ref().verify();
+    c.as_ref().verify();
+    let moved = h;
+    for item in moved.iter_pin() {
+        item.verify();
+    }
+}
