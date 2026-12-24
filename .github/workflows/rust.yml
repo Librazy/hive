@@ -136,3 +136,10 @@ jobs:
       run: cargo miri test --target ${{ matrix.target }} --verbose
     - name: Miri allocator and panic regressions with optional features
       run: cargo miri test --target ${{ matrix.target }} --features allocator_api,pin-init --test drop_safety --verbose
+    - name: Check stable and pinned access under Tree Borrows
+      if: matrix.target == 'x86_64-unknown-linux-gnu'
+      env:
+        MIRIFLAGS: -Zmiri-tree-borrows
+      run: |
+        cargo miri test --target ${{ matrix.target }} --features allocator_api,pin-init --test address_lookup --test stable_access --test pinned
+        cargo miri test --target ${{ matrix.target }} --features allocator_api,pin-init --test integration -- pinned_hive retain_mut
