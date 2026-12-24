@@ -77,6 +77,7 @@ extern crate std;
 
 extern crate alloc;
 
+mod access;
 pub mod allocator;
 mod free_list;
 mod group;
@@ -86,6 +87,7 @@ pub mod hive;
 mod iter;
 pub mod pool;
 
+pub use access::{Element, StableAccess};
 pub use hive::{BlockCapacityLimits, Hive, IncompatibleSplice, InvalidBlockCapacityLimits};
 pub use pool::{Pool, Pooled};
 #[cfg(feature = "std")]

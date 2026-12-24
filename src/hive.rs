@@ -857,6 +857,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 
 impl<T, A: Allocator + Clone> Hive<T, A> {
     /// Inserts a value and borrows it until the last use of the returned reference.
+    /// Use [`Self::stable_access`] to keep multiple insertions borrowed together.
     ///
     /// ```
     /// let mut hive = hive::Hive::new();
@@ -1528,14 +1529,19 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// If `T::drop` panics, the slot is still erased during unwinding.
     pub unsafe fn erase_raw(&mut self, element_ptr: *const T) {
-        self.erase_ordered(element_ptr, EraseOrder::Arbitrary);
+        assert!(self.try_erase_raw(element_ptr), "element is not live");
     }
 
-    unsafe fn erase_ordered(&mut self, element_ptr: *const T, order: EraseOrder) {
-        let (group, index) = self
-            .find_occupied_slot(element_ptr)
-            .expect("element is not live");
-        self.erase_slot(group, index, order);
+    /// # Safety
+    /// If the address belongs to this hive, the caller must have exclusive
+    /// access to its live element, just as for `erase_raw`. Foreign addresses
+    /// are compared only and cause no change to any element.
+    pub(crate) unsafe fn try_erase_raw(&mut self, ptr: *const T) -> bool {
+        let Some((group, index)) = self.find_occupied_slot(ptr) else {
+            return false;
+        };
+        self.erase_slot(group, index, EraseOrder::Arbitrary);
+        true
     }
 
     unsafe fn erase_slot(&mut self, group: NonNull<Group<T, A>>, index: u16, order: EraseOrder) {
