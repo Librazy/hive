@@ -215,7 +215,8 @@ impl<T, A: Allocator + Clone> PinnedHive<T, A> {
         self.hive.trim_capacity()
     }
 
-    /// Releases unused blocks down to the requested capacity where possible.
+    /// Releases whole empty groups as in [`Hive::trim_capacity_to`].
+    /// Capacity can fall below the target. Live elements stay in place.
     pub fn trim_capacity_to(&mut self, capacity: usize) {
         self.hive.trim_capacity_to(capacity)
     }
@@ -231,8 +232,9 @@ impl<T, A: Allocator + Clone> PinnedHive<T, A> {
         self.hive.retain(keep)
     }
 
-    /// Visits each value with pinned mutable access before removing rejected
-    /// values in place. A predicate panic leaves all values in their slots.
+    /// Visits each value with pinned mutable access and destroys rejected
+    /// values in place. If the predicate panics, the current and unvisited
+    /// values remain pinned. See [`Hive::retain_mut`].
     pub fn retain_pin_mut(&mut self, mut keep: impl FnMut(Pin<&mut T>) -> bool) {
         // SAFETY: retain_mut visits each slot exclusively and erases in place.
         self.hive
@@ -243,7 +245,8 @@ impl<T, A: Allocator + Clone> PinnedHive<T, A> {
     ///
     /// # Safety
     /// The pointer must identify a still-live value obtained from this
-    /// collection. No outstanding references or handles may access it.
+    /// collection. There must be no outstanding references or handles to
+    /// it. Reusing an erased value's address does not renew its pointer.
     pub unsafe fn erase_raw(&mut self, ptr: *const T) {
         unsafe { self.hive.erase_raw(ptr) }
     }
@@ -344,7 +347,8 @@ impl<'h, T, A: Allocator + Clone> PinnedAccess<'h, T, A> {
         self.owner.trim_capacity()
     }
 
-    /// Releases unused blocks down to the requested capacity where possible.
+    /// Releases whole empty groups as in [`Hive::trim_capacity_to`].
+    /// Capacity can fall below the target. Live elements stay in place.
     pub fn trim_capacity_to(&mut self, capacity: usize) {
         self.owner.trim_capacity_to(capacity)
     }

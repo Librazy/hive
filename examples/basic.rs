@@ -14,63 +14,35 @@ fn main() {
     iteration();
 }
 
-/// Stable references: element pointers persist after insertions/erasures.
+/// Borrow several elements while inserting more.
 fn stable_references() {
-    println!("--- Stable References ---");
+    let mut hive = Hive::new();
+    let mut view = hive.stable_access();
+    let hello = view.insert("hello").into_ref();
+    let world = view.insert("world").into_mut();
+    let rust = view.insert("rust");
 
-    let mut hive: Hive<&str> = Hive::new();
-    let hello = hive.insert_raw("hello");
-    let world = hive.insert_raw("world");
-    let rust = hive.insert_raw("rust");
-
-    println!(
-        "Inserted: hello at {:p}, world at {:p}, rust at {:p}",
-        hello, world, rust
-    );
-
-    // Insert many more elements, pointers to originals remain valid
-    for _i in 0..10_000 {
-        hive.insert("filler");
-    }
-
-    unsafe {
-        println!(
-            "After 10000 inserts, hello still at {:p}: {}",
-            hello, *hello
-        );
-        println!(
-            "After 10000 inserts, world still at {:p}: {}",
-            world, *world
-        );
-        println!("After 10000 inserts, rust  still at {:p}: {}", rust, *rust);
-    }
-    println!();
+    view.insert_many(std::iter::repeat_n("filler", 10_000));
+    *world = "Hive";
+    println!("{hello}, {world} from {}!", *rust);
+    assert_eq!(hive.len(), 10_003);
 }
 
-/// Insert, erase, and re-use erased memory slots.
+/// Erasing consumes the handle. A replacement gets a fresh handle.
 fn insert_and_erase() {
-    println!("--- Insert and Erase ---");
-
     let mut hive = Hive::new();
-    let _p1 = hive.insert_raw(1);
-    let p2 = hive.insert_raw(2);
-    let _p3 = hive.insert_raw(3);
+    let mut view = hive.stable_access();
+    let first = view.insert(1);
+    let middle = view.insert(2);
+    let last = view.insert(3);
+    let address = middle.as_ptr();
 
-    println!("Before erase: {:?}", hive);
-    assert_eq!(hive.len(), 3);
-
-    // Erase the middle element
-    unsafe {
-        hive.erase_raw(p2);
-    }
-    println!("After erasing 2: {:?}", hive);
-    assert_eq!(hive.len(), 2);
-
-    // New insert reuses the freed slot
-    let p4 = hive.insert_raw(99);
-    println!("Inserted 99 into freed slot at {:p}", p4);
-    println!("After re-insert:   {:?}", hive);
-    println!();
+    view.erase(middle).unwrap();
+    assert_eq!(view.len(), 2);
+    let replacement = view.insert(99);
+    assert_eq!(replacement.as_ptr(), address);
+    assert_eq!((*first, *replacement, *last), (1, 99, 3));
+    println!("After re-insertion: {hive:?}");
 }
 
 /// Bulk insertion and iteration.
