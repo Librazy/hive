@@ -19,9 +19,9 @@ fn stable_references() {
     println!("--- Stable References ---");
 
     let mut hive: Hive<&str> = Hive::new();
-    let hello = hive.insert("hello");
-    let world = hive.insert("world");
-    let rust = hive.insert("rust");
+    let hello = hive.insert_raw("hello");
+    let world = hive.insert_raw("world");
+    let rust = hive.insert_raw("rust");
 
     println!(
         "Inserted: hello at {:p}, world at {:p}, rust at {:p}",
@@ -52,22 +52,22 @@ fn insert_and_erase() {
     println!("--- Insert and Erase ---");
 
     let mut hive = Hive::new();
-    let _p1 = hive.insert(1);
-    let p2 = hive.insert(2);
-    let _p3 = hive.insert(3);
+    let _p1 = hive.insert_raw(1);
+    let p2 = hive.insert_raw(2);
+    let _p3 = hive.insert_raw(3);
 
     println!("Before erase: {:?}", hive);
     assert_eq!(hive.len(), 3);
 
     // Erase the middle element
     unsafe {
-        hive.erase(p2);
+        hive.erase_raw(p2);
     }
     println!("After erasing 2: {:?}", hive);
     assert_eq!(hive.len(), 2);
 
     // New insert reuses the freed slot
-    let p4 = hive.insert(99);
+    let p4 = hive.insert_raw(99);
     println!("Inserted 99 into freed slot at {:p}", p4);
     println!("After re-insert:   {:?}", hive);
     println!();

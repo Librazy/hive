@@ -55,10 +55,10 @@ impl HivePool {
     }
     /// Spawn — returns a stable raw pointer
     fn spawn(&mut self, x: f64, y: f64, vx: f64, vy: f64) -> *const Particle {
-        self.pool.insert(Particle::spawn(x, y, vx, vy))
+        self.pool.insert_raw(Particle::spawn(x, y, vx, vy))
     }
     unsafe fn despawn(&mut self, p: *const Particle) {
-        self.pool.erase(p);
+        self.pool.erase_raw(p);
     }
     #[allow(dead_code)]
     fn active(&self) -> usize {
@@ -103,19 +103,9 @@ impl VecPool {
 // ── Simulation ──
 
 fn simulate_hive(pool: &mut HivePool, dt: f64) -> usize {
-    let mut dead = Vec::new();
-    for p in pool.pool.iter_mut() {
-        if p.update(dt) {
-            dead.push(p as *const Particle);
-        }
-    }
-    let n = dead.len();
-    for ptr in dead {
-        unsafe {
-            pool.despawn(ptr);
-        }
-    }
-    n
+    let before = pool.active();
+    pool.pool.retain_mut(|p| !p.update(dt));
+    before - pool.active()
 }
 
 #[allow(dead_code)]
@@ -184,7 +174,7 @@ fn main() {
     // 2. Erase + re-insert cycles (shows memory reuse advantage)
     let start = Instant::now();
     let mut h = HivePool::new(N);
-    let ptrs: Vec<*const Particle> = (0..N).map(|i| h.spawn(i as f64, 0.0, 0.0, 0.0)).collect();
+    let mut ptrs: Vec<*const Particle> = (0..N).map(|i| h.spawn(i as f64, 0.0, 0.0, 0.0)).collect();
     for _ in 0..10 {
         for i in (0..N).step_by(3) {
             unsafe {
@@ -192,7 +182,7 @@ fn main() {
             }
         }
         for i in (0..N).step_by(3) {
-            h.spawn(i as f64, 0.0, 0.0, 0.0);
+            ptrs[i] = h.spawn(i as f64, 0.0, 0.0, 0.0);
         }
     }
     println!("Erase/insert {N}: Hive {:>8.2?}", start.elapsed());

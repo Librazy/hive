@@ -27,7 +27,7 @@ fn hive_insert() -> Hive<NonTrivialElement> {
 fn hive_emplace() -> Hive<NonTrivialElement> {
     let mut h = Hive::with_capacity(INSERT_PATH_N);
     for i in 0..INSERT_PATH_N {
-        h.emplace(|| black_box(NonTrivialElement::new(i)));
+        h.emplace_raw(|| black_box(NonTrivialElement::new(i)));
     }
     black_box(h)
 }
@@ -37,7 +37,7 @@ fn hive_emplace() -> Hive<NonTrivialElement> {
 fn hive_insert_pin_init() -> Hive<NonTrivialElement> {
     let mut h = Hive::with_capacity(INSERT_PATH_N);
     for i in 0..INSERT_PATH_N {
-        h.insert_pin_init::<_, Infallible>(black_box(NonTrivialElement::new(i)))
+        h.insert_pin_init_raw::<_, Infallible>(black_box(NonTrivialElement::new(i)))
             .unwrap();
     }
     black_box(h)
@@ -71,12 +71,12 @@ fn hive_insert_with() -> Hive<NonTrivialElement> {
 fn hive_insert_with_reuse_erased() -> Hive<NonTrivialElement> {
     let mut h = Hive::with_capacity(INSERT_PATH_N);
     let ptrs: Vec<*const NonTrivialElement> = (0..INSERT_PATH_N)
-        .map(|i| h.insert(NonTrivialElement::new(i)))
+        .map(|i| h.insert_raw(NonTrivialElement::new(i)))
         .collect();
 
     for i in (0..INSERT_PATH_N).step_by(2) {
         unsafe {
-            h.erase(ptrs[i]);
+            h.erase_raw(ptrs[i]);
         }
     }
 
@@ -106,7 +106,7 @@ fn hive_insert_huge() -> Hive<HugeElement> {
 fn hive_insert_pin_init_huge() -> Hive<HugeElement> {
     let mut h = Hive::with_capacity(MIXED_N);
     for i in 0..MIXED_N {
-        h.insert_pin_init::<_, Infallible>(huge_pin_init(black_box(i)))
+        h.insert_pin_init_raw::<_, Infallible>(huge_pin_init(black_box(i)))
             .unwrap();
     }
     black_box(h)
@@ -116,11 +116,11 @@ fn hive_insert_pin_init_huge() -> Hive<HugeElement> {
 #[library_benchmark]
 fn hive_erase_insert() -> Hive<u64> {
     let mut h = Hive::with_capacity(INSERT_PATH_N);
-    let ptrs: Vec<*const u64> = (0..INSERT_PATH_N as u64).map(|i| h.insert(i)).collect();
+    let ptrs: Vec<*const u64> = (0..INSERT_PATH_N as u64).map(|i| h.insert_raw(i)).collect();
 
     for i in (0..INSERT_PATH_N).step_by(10) {
         unsafe {
-            h.erase(ptrs[i]);
+            h.erase_raw(ptrs[i]);
         }
     }
     for i in (0..INSERT_PATH_N).step_by(10) {
@@ -134,11 +134,11 @@ fn hive_erase_insert() -> Hive<u64> {
 #[library_benchmark]
 fn hive_mixed_stable_reference() -> Hive<usize> {
     let mut h = Hive::with_capacity(MIXED_N);
-    let ptrs: Vec<*const usize> = (0..MIXED_N).map(|i| h.insert(i)).collect();
+    let ptrs: Vec<*const usize> = (0..MIXED_N).map(|i| h.insert_raw(i)).collect();
 
     for (i, &p) in ptrs.iter().enumerate().take(MIXED_N / 2) {
         unsafe {
-            h.erase(p);
+            h.erase_raw(p);
         }
         h.insert(black_box(i + 10_000));
     }
@@ -150,7 +150,7 @@ fn hive_mixed_stable_reference() -> Hive<usize> {
 #[library_benchmark]
 fn hive_raw_pointer_access() -> u64 {
     let mut hive = Hive::with_capacity(LARGE_N);
-    let ptrs: Vec<*const u64> = (0..LARGE_N as u64).map(|i| hive.insert(i)).collect();
+    let ptrs: Vec<*const u64> = (0..LARGE_N as u64).map(|i| hive.insert_raw(i)).collect();
 
     let mut sum = 0u64;
     for &p in &ptrs {
@@ -198,12 +198,12 @@ fn hive_splice_append_with_gaps() -> Hive<u64> {
     let mut dest = Hive::with_capacity(INSERT_PATH_N);
     let mut source = Hive::with_capacity(INSERT_PATH_N);
     let ptrs: Vec<*const u64> = (0..INSERT_PATH_N as u64)
-        .map(|i| dest.insert(black_box(i)))
+        .map(|i| dest.insert_raw(black_box(i)))
         .collect();
 
     for &ptr in ptrs.iter().step_by(8) {
         unsafe {
-            dest.erase(ptr);
+            dest.erase_raw(ptr);
         }
     }
     for i in 0..INSERT_PATH_N as u64 {

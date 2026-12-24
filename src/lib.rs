@@ -14,25 +14,25 @@
 //! use hive::Hive;
 //!
 //! let mut hive = Hive::new();
-//! let a = hive.insert(10);
-//! let b = hive.insert(20);
+//! let a = hive.insert_raw(10);
+//! let b = hive.insert_raw(20);
 //!
-//! unsafe { hive.erase(b); }
-//! let reused = hive.insert(30);
+//! unsafe { hive.erase_raw(b); }
+//! let reused = hive.insert_raw(30);
 //! assert_eq!(reused, b); // erased slot is reused
 //! ```
 //!
 //! # Pointer stability
 //!
-//! Raw pointers returned by [`insert`](Hive::insert) and
-//! [`insert_mut`](Hive::insert_mut) remain valid until the corresponding element
+//! Raw pointers returned by [`insert_raw`](Hive::insert_raw) and
+//! [`insert_raw_mut`](Hive::insert_raw_mut) remain valid until the corresponding element
 //! is erased or an operation explicitly compacts/reallocates groups, such as
 //! [`reshape`](Hive::reshape) or some [`shrink_to_fit`](Hive::shrink_to_fit)
 //! calls. Inserting new elements never moves existing ones.
 //!
 //! # Safety around erasure
 //!
-//! [`erase`](Hive::erase) takes a `*const T` rather than `&T` or `&mut T` to
+//! [`erase_raw`](Hive::erase_raw) takes a `*const T` rather than `&T` or `&mut T` to
 //! avoid Stacked/Tree Borrows protector violations — the function overwrites
 //! erased-slot memory for the free-list. The caller must ensure no Rust
 //! references (`&T` or `&mut T`) to the same element are live.

@@ -173,7 +173,7 @@ fn bench_hive_insertion_paths(c: &mut Criterion) {
         b.iter_with_large_drop(|| {
             let mut h = Hive::with_capacity(INSERT_PATH_N);
             for i in 0..INSERT_PATH_N {
-                h.emplace(|| black_box(NonTrivialElement::new(i)));
+                h.emplace_raw(|| black_box(NonTrivialElement::new(i)));
             }
             black_box(&mut h);
             h
@@ -184,7 +184,7 @@ fn bench_hive_insertion_paths(c: &mut Criterion) {
         b.iter_with_large_drop(|| {
             let mut h = Hive::with_capacity(INSERT_PATH_N);
             for i in 0..INSERT_PATH_N {
-                h.insert_pin_init::<_, Infallible>(black_box(NonTrivialElement::new(i)))
+                h.insert_pin_init_raw::<_, Infallible>(black_box(NonTrivialElement::new(i)))
                     .unwrap();
             }
             black_box(&mut h);
@@ -224,12 +224,12 @@ fn bench_hive_insertion_paths(c: &mut Criterion) {
             b.iter_with_large_drop(|| {
                 let mut h = Hive::with_capacity(INSERT_PATH_N);
                 let ptrs: Vec<*const NonTrivialElement> = (0..INSERT_PATH_N)
-                    .map(|i| h.insert(NonTrivialElement::new(i)))
+                    .map(|i| h.insert_raw(NonTrivialElement::new(i)))
                     .collect();
 
                 for i in (0..INSERT_PATH_N).step_by(2) {
                     unsafe {
-                        h.erase(ptrs[i]);
+                        h.erase_raw(ptrs[i]);
                     }
                 }
 
@@ -266,7 +266,7 @@ fn bench_hive_huge_insertion_paths(c: &mut Criterion) {
         b.iter_with_large_drop(|| {
             let mut h = Hive::with_capacity(MIXED_N);
             for i in 0..MIXED_N {
-                h.insert_pin_init::<_, Infallible>(huge_pin_init(black_box(i)))
+                h.insert_pin_init_raw::<_, Infallible>(huge_pin_init(black_box(i)))
                     .unwrap();
             }
             black_box(&mut h);
@@ -350,17 +350,17 @@ fn bench_iterator_jumps(c: &mut Criterion) {
     let mut group = c.benchmark_group("hive_iterator_jumps");
     for layout in ["dense", "erased_1_in_16"] {
         let mut h = Hive::try_new(BlockCapacityLimits::new(4096, 4096)).unwrap();
-        let slots: Vec<_> = (0..N as u32).map(|i| h.insert(i)).collect();
+        let slots: Vec<_> = (0..N as u32).map(|i| h.insert_raw(i)).collect();
         if layout == "erased_1_in_16" {
             for &slot in slots.iter().step_by(16) {
                 // SAFETY: Each pointer identifies a distinct live element.
-                unsafe { h.erase(slot) };
+                unsafe { h.erase_raw(slot) };
             }
         }
         let jump = h.len() * 2 / 3;
         let start = slots[N / 3];
         // Reuse the same live pointer to measure distance with a warm lookup hint.
-        assert!(h.get(start).is_some());
+        assert!(h.get_raw(start).is_some());
         group.bench_function(BenchmarkId::new("nth", layout), |b| {
             b.iter(|| black_box(&h).iter().nth(black_box(jump)).copied());
         });
@@ -368,12 +368,12 @@ fn bench_iterator_jumps(c: &mut Criterion) {
             b.iter(|| black_box(&h).iter().nth_back(black_box(jump)).copied());
         });
         group.bench_function(BenchmarkId::new("iter_from", layout), |b| {
-            b.iter(|| black_box(&h).iter_from(black_box(start)).unwrap().len());
+            b.iter(|| black_box(&h).iter_from_raw(black_box(start)).unwrap().len());
         });
         group.bench_function(BenchmarkId::new("iter_mut_from", layout), |b| {
             b.iter(|| {
                 black_box(&mut h)
-                    .iter_mut_from(black_box(start))
+                    .iter_mut_from_raw(black_box(start))
                     .unwrap()
                     .len()
             });
@@ -668,14 +668,14 @@ fn bench_hive_erasure_scaling(c: &mut Criterion) {
                     || {
                         let mut hive = Hive::try_new(limits).unwrap();
                         hive.reserve(count);
-                        let slots: Vec<_> = (0..count).map(|i| hive.insert(i)).collect();
+                        let slots: Vec<_> = (0..count).map(|i| hive.insert_raw(i)).collect();
                         (hive, slots)
                     },
                     |(hive, slots)| {
                         for batch in slots.chunks(8) {
                             for &slot in batch.iter().rev() {
                                 // Each pointer identifies a distinct live slot.
-                                unsafe { hive.erase(slot) };
+                                unsafe { hive.erase_raw(slot) };
                             }
                         }
                     },
@@ -708,14 +708,14 @@ fn bench_hive_erasure_scaling(c: &mut Criterion) {
                         || {
                             let mut hive = Hive::try_new(limits).unwrap();
                             hive.reserve(count);
-                            let slots: Vec<_> = (0..count).map(|i| hive.insert(i)).collect();
+                            let slots: Vec<_> = (0..count).map(|i| hive.insert_raw(i)).collect();
                             let targets: Vec<_> = order.iter().map(|&i| slots[i]).collect();
                             (hive, targets)
                         },
                         |(hive, targets)| {
                             for &slot in targets.iter() {
                                 // Each pointer identifies a distinct live slot.
-                                unsafe { hive.erase(slot) };
+                                unsafe { hive.erase_raw(slot) };
                             }
                         },
                         BatchSize::PerIteration,
@@ -739,11 +739,12 @@ fn bench_erase_reinsert(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("Hive erase+insert", INSERT_PATH_N), |b| {
         b.iter(|| {
             let mut h = Hive::with_capacity(INSERT_PATH_N);
-            let ptrs: Vec<*const u64> = (0..INSERT_PATH_N as u64).map(|i| h.insert(i)).collect();
+            let ptrs: Vec<*const u64> =
+                (0..INSERT_PATH_N as u64).map(|i| h.insert_raw(i)).collect();
 
             for i in (0..INSERT_PATH_N).step_by(10) {
                 unsafe {
-                    h.erase(ptrs[i]);
+                    h.erase_raw(ptrs[i]);
                 }
             }
             for i in (0..INSERT_PATH_N).step_by(10) {
@@ -788,11 +789,11 @@ fn bench_mixed_stable_reference(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("Hive", MIXED_N), |b| {
         b.iter(|| {
             let mut h = Hive::with_capacity(MIXED_N);
-            let ptrs: Vec<*const usize> = (0..MIXED_N).map(|i| h.insert(i)).collect();
+            let ptrs: Vec<*const usize> = (0..MIXED_N).map(|i| h.insert_raw(i)).collect();
 
             for (i, &p) in ptrs.iter().enumerate().take(MIXED_N / 2) {
                 unsafe {
-                    h.erase(p);
+                    h.erase_raw(p);
                 }
                 h.insert(black_box(i + 10_000));
             }
@@ -821,11 +822,11 @@ fn bench_group_layout(c: &mut Criterion) {
     let mut group = c.benchmark_group("hive_group_layout");
     for layout in ["dense", "fragmented"] {
         let mut hive = Hive::try_new(limits).unwrap();
-        let slots: Vec<_> = (0..N as u32).map(|x| hive.insert(x)).collect();
+        let slots: Vec<_> = (0..N as u32).map(|x| hive.insert_raw(x)).collect();
         if layout == "fragmented" {
             for &slot in slots.iter().step_by(16) {
                 // SAFETY: These distinct live slots have no outstanding borrows.
-                unsafe { hive.erase(slot) };
+                unsafe { hive.erase_raw(slot) };
             }
         }
         group.bench_function(BenchmarkId::new("forward", layout), |b| {
@@ -880,10 +881,10 @@ fn bench_group_layout(c: &mut Criterion) {
         b.iter_batched_ref(
             || {
                 let mut h = Hive::try_new(limits).unwrap();
-                let slots: Vec<_> = (0..N as u32).map(|i| h.insert(i)).collect();
+                let slots: Vec<_> = (0..N as u32).map(|i| h.insert_raw(i)).collect();
                 for &slot in slots.iter().step_by(2) {
                     // SAFETY: Each pointer is erased exactly once.
-                    unsafe { h.erase(slot) };
+                    unsafe { h.erase_raw(slot) };
                 }
                 h
             },
@@ -932,10 +933,10 @@ fn bench_hive_sort(c: &mut Criterion) {
         b.iter_batched_ref(
             || {
                 let mut h = Hive::with_capacity(MIXED_N);
-                let slots: Vec<_> = random.iter().map(|&x| h.insert(x)).collect();
+                let slots: Vec<_> = random.iter().map(|&x| h.insert_raw(x)).collect();
                 for &slot in slots.iter().step_by(4) {
                     // Each slot is live and erased only once.
-                    unsafe { h.erase(slot) };
+                    unsafe { h.erase_raw(slot) };
                 }
                 h
             },
@@ -969,7 +970,7 @@ fn bench_hive_sort(c: &mut Criterion) {
 
 fn bench_pointer_access(c: &mut Criterion) {
     let mut hive = Hive::with_capacity(LARGE_N);
-    let ptrs: Vec<*const u64> = (0..LARGE_N as u64).map(|i| hive.insert(i)).collect();
+    let ptrs: Vec<*const u64> = (0..LARGE_N as u64).map(|i| hive.insert_raw(i)).collect();
     let vec: Vec<u64> = (0..LARGE_N as u64).collect();
 
     let mut group = c.benchmark_group("stable_pointer_access");

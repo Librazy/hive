@@ -84,7 +84,7 @@ fn test_insert_one() {
 fn test_insert_with_uninit() {
     let mut h = Hive::new();
     let ptr = unsafe {
-        h.insert_with_uninit(|slot| {
+        h.insert_with_uninit_raw(|slot| {
             slot.write(String::from("hello"));
         })
     };
@@ -99,7 +99,7 @@ fn test_insert_with_uninit() {
 fn test_insert_with_uninit_mut() {
     let mut h = Hive::new();
     let ptr = unsafe {
-        h.insert_with_uninit_mut(|slot| {
+        h.insert_with_uninit_raw_mut(|slot| {
             slot.write(41);
         })
     };
@@ -150,7 +150,7 @@ impl Drop for NeedPin {
 fn test_insert_pin_init() {
     let mut h = Hive::new();
     let ptr = h
-        .insert_pin_init(init_from_closure(
+        .insert_pin_init_raw(init_from_closure(
             |mut slot: PinUninit<'_, i32>| -> InitResult<'_, i32, Infallible> {
                 slot.get_mut().write(7);
                 unsafe { Ok(slot.init_ok()) }
@@ -166,7 +166,7 @@ fn test_insert_pin_init() {
 #[test]
 fn test_insert_pin_init_mut() {
     let mut h = Hive::new();
-    let ptr = h.insert_pin_init_mut::<_, Infallible>(41).unwrap();
+    let ptr = h.insert_pin_init_raw_mut::<_, Infallible>(41).unwrap();
 
     unsafe {
         *ptr += 1;
@@ -196,12 +196,12 @@ fn test_insert_pin_init_error_leaves_hive_unchanged() {
 #[test]
 fn test_insert_pin_init_error_preserves_first_live_slot() {
     let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
-    let first = hive.insert(1);
-    let second = hive.insert(2);
+    let first = hive.insert_raw(1);
+    let second = hive.insert_raw(2);
     hive.insert(3);
     unsafe {
-        hive.erase(first);
-        hive.erase(second);
+        hive.erase_raw(first);
+        hive.erase_raw(second);
     }
 
     let result = hive.insert_pin_init(init_from_closure(
@@ -213,8 +213,8 @@ fn test_insert_pin_init_error_preserves_first_live_slot() {
     assert_eq!(result, Err("failed"));
     assert_eq!(hive.len(), 1);
     assert_eq!(hive.iter().copied().collect::<Vec<_>>(), [3]);
-    assert_eq!(hive.insert(4), first);
-    assert_eq!(hive.insert(5), second);
+    assert_eq!(hive.insert_raw(4), first);
+    assert_eq!(hive.insert_raw(5), second);
     assert_eq!(hive.iter().copied().collect::<Vec<_>>(), [4, 5, 3]);
 }
 
@@ -222,10 +222,10 @@ fn test_insert_pin_init_error_preserves_first_live_slot() {
 #[test]
 fn test_insert_pin_init_error_after_writing_erased_slot() {
     let mut hive = Hive::try_new(BlockCapacityLimits::new(5, 5)).unwrap();
-    let slots: Vec<_> = (0..5u64).map(|value| hive.insert(value)).collect();
+    let slots: Vec<_> = (0..5u64).map(|value| hive.insert_raw(value)).collect();
     unsafe {
-        hive.erase(slots[1]);
-        hive.erase(slots[3]);
+        hive.erase_raw(slots[1]);
+        hive.erase_raw(slots[3]);
     }
 
     let error = hive.insert_pin_init(init_from_closure(
@@ -236,8 +236,8 @@ fn test_insert_pin_init_error_after_writing_erased_slot() {
     ));
     assert_eq!(error, Err("failed"));
     assert_eq!(hive.iter().copied().collect::<Vec<_>>(), [0, 2, 4]);
-    assert_eq!(hive.insert(30), slots[3]);
-    assert_eq!(hive.insert(10), slots[1]);
+    assert_eq!(hive.insert_raw(30), slots[3]);
+    assert_eq!(hive.insert_raw(10), slots[1]);
     assert_eq!(hive.iter().copied().collect::<Vec<_>>(), [0, 10, 2, 30, 4]);
 }
 
@@ -276,13 +276,13 @@ fn test_pin_initializer_unwind_aborts() {
 fn test_insert_pin_init_reuses_erased_slot() {
     let mut h = Hive::new();
     h.insert(1);
-    let erased = h.insert(2);
+    let erased = h.insert_raw(2);
     h.insert(3);
     unsafe {
-        h.erase(erased);
+        h.erase_raw(erased);
     }
 
-    let inserted = h.insert_pin_init::<_, Infallible>(4).unwrap();
+    let inserted = h.insert_pin_init_raw::<_, Infallible>(4).unwrap();
 
     assert_eq!(inserted, erased);
     let mut vals: Vec<i32> = h.iter().copied().collect();
@@ -293,16 +293,16 @@ fn test_insert_pin_init_reuses_erased_slot() {
 #[test]
 fn test_emplace() {
     let mut h = Hive::new();
-    let ptr = h.emplace(|| String::from("hello"));
+    let ptr = h.emplace_raw(|| String::from("hello"));
 
     assert_eq!(h.len(), 1);
-    assert_eq!(h.get(ptr).unwrap(), "hello");
+    assert_eq!(h.get_raw(ptr).unwrap(), "hello");
 }
 
 #[test]
 fn test_emplace_mut() {
     let mut h = Hive::new();
-    let ptr = h.emplace_mut(|| 41);
+    let ptr = h.emplace_raw_mut(|| 41);
 
     unsafe {
         *ptr += 1;
@@ -317,7 +317,7 @@ fn test_emplace_panic_leaves_hive_unchanged() {
     h.insert(1);
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        h.emplace(|| -> i32 { panic!("construction failed") });
+        h.emplace_raw(|| -> i32 { panic!("construction failed") });
     }));
 
     assert!(result.is_err());
@@ -328,18 +328,18 @@ fn test_emplace_panic_leaves_hive_unchanged() {
 #[test]
 fn test_insert_with_default_initialized_slot() {
     let mut h = Hive::new();
-    let ptr = h.insert_with(|value: &mut String| {
+    let ptr = h.insert_with_raw(|value: &mut String| {
         value.push_str("built in place");
     });
 
     assert_eq!(h.len(), 1);
-    assert_eq!(h.get(ptr).unwrap(), "built in place");
+    assert_eq!(h.get_raw(ptr).unwrap(), "built in place");
 }
 
 #[test]
 fn test_insert_with_mut_default_initialized_slot() {
     let mut h = Hive::new();
-    let ptr = h.insert_with_mut(|value: &mut Vec<i32>| {
+    let ptr = h.insert_with_raw_mut(|value: &mut Vec<i32>| {
         value.extend([1, 2, 3]);
     });
 
@@ -405,11 +405,11 @@ fn test_insert_with_default_panic_leaves_tail_append_unchanged() {
 #[test]
 fn test_insert_with_default_panic_leaves_erased_slot_reusable() {
     let mut h = Hive::new();
-    let erased = h.insert(PanicDefault(1));
+    let erased = h.insert_raw(PanicDefault(1));
     h.insert(PanicDefault(2));
 
     unsafe {
-        h.erase(erased);
+        h.erase_raw(erased);
     }
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -492,12 +492,12 @@ fn test_next_back_single_element() {
 #[test]
 fn test_erase_basic() {
     let mut h = Hive::new();
-    let r0 = h.insert(42);
-    let _r1 = h.insert(99);
+    let r0 = h.insert_raw(42);
+    let _r1 = h.insert_raw(99);
     assert_eq!(h.len(), 2);
 
     unsafe {
-        h.erase(r0);
+        h.erase_raw(r0);
     }
     assert_eq!(h.len(), 1);
 
@@ -509,11 +509,11 @@ fn test_erase_basic() {
 fn test_erase_from_middle() {
     let mut h = Hive::new();
     h.insert(1);
-    let r2 = h.insert(2);
+    let r2 = h.insert_raw(2);
     h.insert(3);
 
     unsafe {
-        h.erase(r2);
+        h.erase_raw(r2);
     }
 
     let mut sorted: Vec<i32> = h.iter().copied().collect();
@@ -525,11 +525,11 @@ fn test_erase_from_middle() {
 fn test_insert_after_erase() {
     let mut h = Hive::new();
     h.insert(1);
-    let r2 = h.insert(2);
+    let r2 = h.insert_raw(2);
     h.insert(3);
 
     unsafe {
-        h.erase(r2);
+        h.erase_raw(r2);
     }
     h.insert(4);
 
@@ -543,14 +543,14 @@ fn test_insert_after_erase() {
 fn test_insert_with_uninit_reuses_erased_slot() {
     let mut h = Hive::new();
     h.insert(1);
-    let erased = h.insert(2);
+    let erased = h.insert_raw(2);
     h.insert(3);
     unsafe {
-        h.erase(erased);
+        h.erase_raw(erased);
     }
 
     let inserted = unsafe {
-        h.insert_with_uninit(|slot| {
+        h.insert_with_uninit_raw(|slot| {
             slot.write(4);
         })
     };
@@ -564,11 +564,11 @@ fn test_insert_with_uninit_reuses_erased_slot() {
 #[test]
 fn test_erase_all_one_by_one() {
     let mut h = Hive::new();
-    let refs: Vec<*const i32> = (0..100).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..100).map(|i| h.insert_raw(i)).collect();
 
     for r in &refs {
         unsafe {
-            h.erase(*r);
+            h.erase_raw(*r);
         }
     }
     assert!(h.is_empty());
@@ -577,10 +577,10 @@ fn test_erase_all_one_by_one() {
 #[test]
 fn test_insert_after_empty_reuses_reserved_capacity() {
     let mut h = Hive::new();
-    let ptr = h.insert(1);
+    let ptr = h.insert_raw(1);
     let cap = h.capacity();
     unsafe {
-        h.erase(ptr);
+        h.erase_raw(ptr);
     }
     assert_eq!(h.len(), 0);
     h.insert(2);
@@ -794,9 +794,9 @@ fn test_sort() {
 #[test]
 fn test_sort_preserves_element_locations() {
     let mut h = Hive::new();
-    let p1 = h.insert(3) as *mut i32;
-    let p2 = h.insert(1) as *mut i32;
-    let p3 = h.insert(2) as *mut i32;
+    let p1 = h.insert_raw(3) as *mut i32;
+    let p2 = h.insert_raw(1) as *mut i32;
+    let p3 = h.insert_raw(2) as *mut i32;
     let ptrs = [p1, p2, p3];
 
     h.sort();
@@ -841,7 +841,7 @@ fn test_sort_by_panic_leaves_hive_valid() {
     let ptrs: Vec<*const Tracked> = (0..16)
         .rev()
         .map(|value| {
-            h.insert(Tracked {
+            h.insert_raw(Tracked {
                 value,
                 drops: drops.clone(),
             })
@@ -863,7 +863,7 @@ fn test_sort_by_panic_leaves_hive_valid() {
     assert_eq!(h.len(), 16);
     assert_eq!(drops.get(), 0);
     for ptr in ptrs {
-        assert!(h.get(ptr).is_some());
+        assert!(h.get_raw(ptr).is_some());
     }
     let mut vals: Vec<i32> = h.iter().map(|v| v.value).collect();
     vals.sort();
@@ -876,9 +876,9 @@ fn test_sort_by_panic_leaves_hive_valid() {
 #[test]
 fn test_stable_references() {
     let mut h = Hive::new();
-    let r1 = h.insert(10);
-    let r2 = h.insert(20);
-    let r3 = h.insert(30);
+    let r1 = h.insert_raw(10);
+    let r2 = h.insert_raw(20);
+    let r3 = h.insert_raw(30);
 
     for i in 0..1000 {
         h.insert(i);
@@ -980,13 +980,13 @@ fn test_stress_insert_erase() {
         let mut refs = Vec::new();
 
         for i in 0..2000 {
-            let r = h.insert(i);
+            let r = h.insert_raw(i);
             refs.push(r);
         }
 
         for r in &refs {
             unsafe {
-                h.erase(*r);
+                h.erase_raw(*r);
             }
         }
         assert!(h.is_empty());
@@ -996,11 +996,11 @@ fn test_stress_insert_erase() {
 #[test]
 fn test_alternating_erase() {
     let mut h = Hive::new();
-    let refs: Vec<*const i32> = (0..500).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..500).map(|i| h.insert_raw(i)).collect();
 
     for i in (0..500).step_by(2) {
         unsafe {
-            h.erase(refs[i]);
+            h.erase_raw(refs[i]);
         }
     }
 
@@ -1014,12 +1014,12 @@ fn test_alternating_erase() {
 #[test]
 fn test_erase_and_reinsert_reuse() {
     let mut h = Hive::new();
-    let refs: Vec<*const i32> = (0..200).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..200).map(|i| h.insert_raw(i)).collect();
 
     // Erase every 3rd
     for i in (0..200).step_by(3) {
         unsafe {
-            h.erase(refs[i]);
+            h.erase_raw(refs[i]);
         }
     }
 
@@ -1043,16 +1043,16 @@ fn test_erase_and_reinsert_reuse() {
 #[test]
 fn test_reinsert_inside_merged_skipblock() {
     let mut h = Hive::new();
-    let refs: Vec<*const i32> = (0..8).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..8).map(|i| h.insert_raw(i)).collect();
 
     unsafe {
-        h.erase(refs[2]);
+        h.erase_raw(refs[2]);
     }
     unsafe {
-        h.erase(refs[4]);
+        h.erase_raw(refs[4]);
     }
     unsafe {
-        h.erase(refs[3]);
+        h.erase_raw(refs[3]);
     }
 
     h.insert(100);
@@ -1078,15 +1078,15 @@ fn test_small_type_u8() {
 #[test]
 fn test_small_type_reuse_near_u8_capacity_limit() {
     let mut h = Hive::try_new(BlockCapacityLimits::new(255, 255)).unwrap();
-    let refs: Vec<*const u8> = (0..255).map(|i| h.insert(i as u8)).collect();
+    let refs: Vec<*const u8> = (0..255).map(|i| h.insert_raw(i as u8)).collect();
 
     for &ptr in refs.iter().skip(100) {
         unsafe {
-            h.erase(ptr);
+            h.erase_raw(ptr);
         }
     }
 
-    let reused: Vec<*const u8> = (0..155).map(|i| h.insert(i as u8)).collect();
+    let reused: Vec<*const u8> = (0..155).map(|i| h.insert_raw(i as u8)).collect();
 
     assert_eq!(reused.first().copied(), Some(refs[100]));
     assert_eq!(reused.last().copied(), Some(refs[254]));
@@ -1174,10 +1174,10 @@ fn test_trim_capacity_to_at_or_below_len() {
     for target in [0, 1] {
         let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
         hive.reserve(12);
-        let ptr = hive.insert(7);
+        let ptr = hive.insert_raw(7);
         hive.trim_capacity_to(target);
         assert_eq!(hive.capacity(), 3);
-        assert_eq!(hive.get(ptr), Some(&7));
+        assert_eq!(hive.get_raw(ptr), Some(&7));
     }
 }
 
@@ -1198,31 +1198,31 @@ fn test_reshape_empty_preallocated_hive_applies_new_limits() {
 #[test]
 fn test_get_and_iter_from_pointer() {
     let mut h = Hive::new();
-    let p1 = h.insert(1);
-    let p2 = h.insert(2);
+    let p1 = h.insert_raw(1);
+    let p2 = h.insert_raw(2);
     h.insert(3);
 
-    assert_eq!(h.get(p2), Some(&2));
+    assert_eq!(h.get_raw(p2), Some(&2));
     assert_eq!(
-        h.iter_from(p2).unwrap().copied().collect::<Vec<_>>(),
+        h.iter_from_raw(p2).unwrap().copied().collect::<Vec<_>>(),
         vec![2, 3]
     );
 
     unsafe {
-        h.erase(p1);
+        h.erase_raw(p1);
     }
-    assert_eq!(h.get(p1), None);
+    assert_eq!(h.get_raw(p1), None);
 }
 
 #[test]
 fn test_get_mut_and_iter_mut_from_pointer() {
     let mut h = Hive::new();
     h.insert(1);
-    let p2 = h.insert(2);
+    let p2 = h.insert_raw(2);
     h.insert(3);
 
-    *h.get_mut(p2).unwrap() = 20;
-    for value in h.iter_mut_from(p2).unwrap() {
+    *h.get_raw_mut(p2).unwrap() = 20;
+    for value in h.iter_mut_from_raw(p2).unwrap() {
         *value += 1;
     }
 
@@ -1232,17 +1232,17 @@ fn test_get_mut_and_iter_mut_from_pointer() {
 #[test]
 fn test_lookup_rejects_unconstructed_slots_after_group_reuse() {
     let mut hive = Hive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
-    let first = hive.insert(1);
-    let second = hive.insert(2);
+    let first = hive.insert_raw(1);
+    let second = hive.insert_raw(2);
     hive.clear();
-    assert_eq!(hive.insert(3), first);
-    assert_eq!(hive.get(first), Some(&3));
-    assert_eq!(hive.get(second), None);
-    assert_eq!(hive.get_mut(second), None);
-    assert!(hive.iter_from(second).is_none());
-    assert!(hive.iter_mut_from(second).is_none());
-    assert_eq!(hive.insert(4), second);
-    assert_eq!(hive.get(second), Some(&4));
+    assert_eq!(hive.insert_raw(3), first);
+    assert_eq!(hive.get_raw(first), Some(&3));
+    assert_eq!(hive.get_raw(second), None);
+    assert_eq!(hive.get_raw_mut(second), None);
+    assert!(hive.iter_from_raw(second).is_none());
+    assert!(hive.iter_mut_from_raw(second).is_none());
+    assert_eq!(hive.insert_raw(4), second);
+    assert_eq!(hive.get_raw(second), Some(&4));
 }
 
 #[test]
@@ -1719,9 +1719,9 @@ fn test_splice_moves_source_elements() {
 #[test]
 fn test_splice_preserves_element_pointers() {
     let mut a = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let a_ptrs: Vec<*const i32> = (0..6).map(|i| a.insert(i)).collect();
+    let a_ptrs: Vec<*const i32> = (0..6).map(|i| a.insert_raw(i)).collect();
     let mut b = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let b_ptrs: Vec<*const i32> = (10..16).map(|i| b.insert(i)).collect();
+    let b_ptrs: Vec<*const i32> = (10..16).map(|i| b.insert_raw(i)).collect();
 
     a.splice(&mut b).unwrap();
 
@@ -1732,11 +1732,11 @@ fn test_splice_preserves_element_pointers() {
     );
     for (i, &ptr) in a_ptrs.iter().enumerate() {
         assert_eq!(unsafe { *ptr }, i as i32);
-        assert!(a.get(ptr).is_some());
+        assert!(a.get_raw(ptr).is_some());
     }
     for (i, &ptr) in b_ptrs.iter().enumerate() {
         assert_eq!(unsafe { *ptr }, 10 + i as i32);
-        assert!(a.get(ptr).is_some());
+        assert!(a.get_raw(ptr).is_some());
     }
 }
 
@@ -1747,7 +1747,7 @@ fn test_splice_into_empty_preserves_source_pointers_and_reserved_capacity() {
     let reserved_capacity = a.capacity();
 
     let mut b = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let b_ptrs: Vec<*const i32> = (0..10).map(|i| b.insert(i)).collect();
+    let b_ptrs: Vec<*const i32> = (0..10).map(|i| b.insert_raw(i)).collect();
 
     a.splice(&mut b).unwrap();
 
@@ -1759,20 +1759,20 @@ fn test_splice_into_empty_preserves_source_pointers_and_reserved_capacity() {
     );
     for (i, &ptr) in b_ptrs.iter().enumerate() {
         assert_eq!(unsafe { *ptr }, i as i32);
-        assert!(a.get(ptr).is_some());
+        assert!(a.get_raw(ptr).is_some());
     }
 }
 
 #[test]
 fn test_splice_reuses_old_destination_tail_gap() {
     let mut a = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let a_ptrs: Vec<*const i32> = (0..5).map(|i| a.insert(i)).collect();
+    let a_ptrs: Vec<*const i32> = (0..5).map(|i| a.insert_raw(i)).collect();
     let mut b = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
     b.extend(10..14);
 
     a.splice(&mut b).unwrap();
 
-    let p = a.insert(99);
+    let p = a.insert_raw(99);
     assert_eq!(p, unsafe { a_ptrs[0].add(5) });
     assert_eq!(unsafe { *p }, 99);
 }
@@ -1783,9 +1783,9 @@ fn test_splice_preserves_source_erased_slot_reuse() {
     a.extend(0..4);
 
     let mut b = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let b_ptrs: Vec<*const i32> = (10..18).map(|i| b.insert(i)).collect();
+    let b_ptrs: Vec<*const i32> = (10..18).map(|i| b.insert_raw(i)).collect();
     unsafe {
-        b.erase(b_ptrs[2]);
+        b.erase_raw(b_ptrs[2]);
     }
 
     a.splice(&mut b).unwrap();
@@ -1793,7 +1793,7 @@ fn test_splice_preserves_source_erased_slot_reuse() {
     for i in 0..4 {
         a.insert(90 + i);
     }
-    let reused = a.insert(99);
+    let reused = a.insert_raw(99);
 
     assert_eq!(reused, b_ptrs[2]);
     assert_eq!(unsafe { *reused }, 99);
@@ -1804,7 +1804,7 @@ fn test_splice_incompatible_limits_leaves_both_hives_unchanged() {
     let mut a = Hive::try_new(BlockCapacityLimits::new(16, 16)).unwrap();
     a.extend(0..4);
     let mut b = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let b_ptrs: Vec<*const i32> = (10..18).map(|i| b.insert(i)).collect();
+    let b_ptrs: Vec<*const i32> = (10..18).map(|i| b.insert_raw(i)).collect();
 
     assert_eq!(a.splice(&mut b), Err(IncompatibleSplice));
 
@@ -1815,7 +1815,7 @@ fn test_splice_incompatible_limits_leaves_both_hives_unchanged() {
     );
     for (i, &ptr) in b_ptrs.iter().enumerate() {
         assert_eq!(unsafe { *ptr }, 10 + i as i32);
-        assert!(b.get(ptr).is_some());
+        assert!(b.get_raw(ptr).is_some());
     }
 }
 
@@ -1838,7 +1838,7 @@ fn test_shrink_to_fit_reduces_capacity() {
 #[test]
 fn test_shrink_to_fit_trims_reserved_without_moving_live_elements() {
     let mut h = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let ptrs: Vec<*const i32> = (0..40).map(|i| h.insert(i)).collect();
+    let ptrs: Vec<*const i32> = (0..40).map(|i| h.insert_raw(i)).collect();
     let live_capacity = h.capacity();
     h.reserve(100);
     assert!(h.capacity() > live_capacity);
@@ -1854,11 +1854,11 @@ fn test_shrink_to_fit_trims_reserved_without_moving_live_elements() {
 #[test]
 fn test_erase_and_iterate() {
     let mut h = Hive::new();
-    let refs: Vec<*const i32> = (0..100).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..100).map(|i| h.insert_raw(i)).collect();
 
     for i in (0..100).step_by(3) {
         unsafe {
-            h.erase(refs[i]);
+            h.erase_raw(refs[i]);
         }
     }
 
@@ -1869,11 +1869,11 @@ fn test_erase_and_iterate() {
 #[test]
 fn test_concurrent_erase_insert() {
     let mut h = Hive::new();
-    let refs: Vec<*const i32> = (0..500).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..500).map(|i| h.insert_raw(i)).collect();
 
     for i in (0..500).step_by(2) {
         unsafe {
-            h.erase(refs[i]);
+            h.erase_raw(refs[i]);
         }
     }
 
@@ -1921,7 +1921,7 @@ fn test_erase_pointer_from_iter_mut() {
         .map(|v| v as *mut i32)
         .expect("element 2 should exist");
     unsafe {
-        h.erase(ptr);
+        h.erase_raw(ptr);
     }
     assert_eq!(h.len(), 2);
     let mut vals: Vec<i32> = h.iter().copied().collect();
@@ -1932,17 +1932,17 @@ fn test_erase_pointer_from_iter_mut() {
 #[test]
 fn test_reuse_skipblock_from_front_in_order() {
     let mut h = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let refs: Vec<*const i32> = (0..8).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..8).map(|i| h.insert_raw(i)).collect();
 
     for &idx in &[2usize, 3, 4] {
         unsafe {
-            h.erase(refs[idx]);
+            h.erase_raw(refs[idx]);
         }
     }
 
-    let a = h.insert(100);
-    let b = h.insert(101);
-    let c = h.insert(102);
+    let a = h.insert_raw(100);
+    let b = h.insert_raw(101);
+    let c = h.insert_raw(102);
 
     assert_eq!([a, b, c], [refs[2], refs[3], refs[4]]);
     let mut vals: Vec<i32> = h.iter().copied().collect();
@@ -1953,17 +1953,17 @@ fn test_reuse_skipblock_from_front_in_order() {
 #[test]
 fn test_reuse_after_moving_following_skipblock_head_forward() {
     let mut h = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let refs: Vec<*const i32> = (0..8).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..8).map(|i| h.insert_raw(i)).collect();
 
     for &idx in &[3usize, 4, 2] {
         unsafe {
-            h.erase(refs[idx]);
+            h.erase_raw(refs[idx]);
         }
     }
 
-    let a = h.insert(100);
-    let b = h.insert(101);
-    let c = h.insert(102);
+    let a = h.insert_raw(100);
+    let b = h.insert_raw(101);
+    let c = h.insert_raw(102);
 
     assert_eq!([a, b, c], [refs[2], refs[3], refs[4]]);
 }
@@ -1971,17 +1971,17 @@ fn test_reuse_after_moving_following_skipblock_head_forward() {
 #[test]
 fn test_reuse_after_extending_previous_skipblock() {
     let mut h = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let refs: Vec<*const i32> = (0..8).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..8).map(|i| h.insert_raw(i)).collect();
 
     for &idx in &[2usize, 3, 4] {
         unsafe {
-            h.erase(refs[idx]);
+            h.erase_raw(refs[idx]);
         }
     }
 
-    let a = h.insert(100);
-    let b = h.insert(101);
-    let c = h.insert(102);
+    let a = h.insert_raw(100);
+    let b = h.insert_raw(101);
+    let c = h.insert_raw(102);
 
     assert_eq!([a, b, c], [refs[2], refs[3], refs[4]]);
 }
@@ -1989,17 +1989,17 @@ fn test_reuse_after_extending_previous_skipblock() {
 #[test]
 fn test_reuse_after_merging_two_skipblocks() {
     let mut h = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
-    let refs: Vec<*const i32> = (0..8).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..8).map(|i| h.insert_raw(i)).collect();
 
     for &idx in &[2usize, 4, 3] {
         unsafe {
-            h.erase(refs[idx]);
+            h.erase_raw(refs[idx]);
         }
     }
 
-    let a = h.insert(100);
-    let b = h.insert(101);
-    let c = h.insert(102);
+    let a = h.insert_raw(100);
+    let b = h.insert_raw(101);
+    let c = h.insert_raw(102);
 
     assert_eq!([a, b, c], [refs[2], refs[3], refs[4]]);
 }
@@ -2007,17 +2007,17 @@ fn test_reuse_after_merging_two_skipblocks() {
 #[test]
 fn test_reuse_pointer_set_after_fragmented_erases() {
     let mut h = Hive::try_new(BlockCapacityLimits::new(16, 16)).unwrap();
-    let refs: Vec<*const i32> = (0..16).map(|i| h.insert(i)).collect();
+    let refs: Vec<*const i32> = (0..16).map(|i| h.insert_raw(i)).collect();
     let erased = [1usize, 2, 5, 8, 9, 10, 14];
 
     for &idx in &erased {
         unsafe {
-            h.erase(refs[idx]);
+            h.erase_raw(refs[idx]);
         }
     }
 
     let mut reused: Vec<*const i32> = (0..erased.len())
-        .map(|i| h.insert(100 + i as i32))
+        .map(|i| h.insert_raw(100 + i as i32))
         .collect();
     let mut expected: Vec<*const i32> = erased.iter().map(|&idx| refs[idx]).collect();
     reused.sort();
@@ -2030,10 +2030,10 @@ fn test_reuse_pointer_set_after_fragmented_erases() {
 fn retain_detaches_whole_groups_with_holes_and_a_partial_tail() {
     fn check<T: From<u8> + Into<u32> + Copy>(stride: usize) {
         let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
-        let slots: Vec<_> = (0..23u8).map(|i| hive.insert(T::from(i))).collect();
+        let slots: Vec<_> = (0..23u8).map(|i| hive.insert_raw(T::from(i))).collect();
         for i in [1, 5, 9, 13, 17, 21] {
             // Each pointer designates a distinct live slot.
-            unsafe { hive.erase(slots[i]) };
+            unsafe { hive.erase_raw(slots[i]) };
         }
         let kept: Vec<_> = (0..23)
             .filter(|i| i / 4 % stride == 0 && i % 4 != 1)
@@ -2044,12 +2044,12 @@ fn retain_detaches_whole_groups_with_holes_and_a_partial_tail() {
             .map(|&x| x.into() as usize)
             .eq(kept.iter().copied()));
 
-        let refilled = hive.insert(T::from(99));
+        let refilled = hive.insert_raw(T::from(99));
         hive.trim_capacity();
-        let value: u32 = (*hive.get(refilled).unwrap()).into();
+        let value: u32 = (*hive.get_raw(refilled).unwrap()).into();
         assert_eq!(value, 99);
         for i in kept {
-            let value = hive.get(slots[i]).unwrap();
+            let value = hive.get_raw(slots[i]).unwrap();
             assert!(core::ptr::eq(value, slots[i]));
             assert_eq!((*value).into(), i as u32);
         }
@@ -2064,7 +2064,7 @@ fn retain_detaches_whole_groups_with_holes_and_a_partial_tail() {
 #[test]
 fn unique_removes_duplicate_runs_spanning_multiple_groups() {
     let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
-    let slots: Vec<_> = (0..31u8).map(|i| hive.insert(i / 12)).collect();
+    let slots: Vec<_> = (0..31u8).map(|i| hive.insert_raw(i / 12)).collect();
     assert_eq!(hive.unique(), 28);
     assert!(hive.iter().copied().eq([0, 1, 2]));
     assert!(hive
@@ -2087,10 +2087,10 @@ fn batched_erase_matches_scalar_refill_order_for_all_slot_patterns() {
             states[6] = 1;
             let run = |batch| {
                 let mut hive = Hive::try_new(BlockCapacityLimits::new(5, 5)).unwrap();
-                let slots: Vec<_> = (0..9u8).map(|i| hive.insert(T::from(i))).collect();
+                let slots: Vec<_> = (0..9u8).map(|i| hive.insert_raw(T::from(i))).collect();
                 for (i, &state) in states.iter().enumerate() {
                     if state == 1 {
-                        unsafe { hive.erase(slots[i]) };
+                        unsafe { hive.erase_raw(slots[i]) };
                     }
                 }
                 if batch {
@@ -2098,7 +2098,7 @@ fn batched_erase_matches_scalar_refill_order_for_all_slot_patterns() {
                 } else {
                     for (i, &state) in states.iter().enumerate() {
                         if state == 2 {
-                            unsafe { hive.erase(slots[i]) };
+                            unsafe { hive.erase_raw(slots[i]) };
                         }
                     }
                 }
@@ -2107,12 +2107,12 @@ fn batched_erase_matches_scalar_refill_order_for_all_slot_patterns() {
                 assert!(hive.iter().rev().map(|&v| v.into()).eq(expected.rev()));
                 for (i, &ptr) in slots.iter().enumerate() {
                     if states[i] == 0 {
-                        assert!(core::ptr::eq(hive.get(ptr).unwrap(), ptr));
+                        assert!(core::ptr::eq(hive.get_raw(ptr).unwrap(), ptr));
                     }
                 }
                 let refill: Vec<_> = (hive.len()..hive.capacity())
                     .map(|_| {
-                        let ptr = hive.insert(T::from(99));
+                        let ptr = hive.insert_raw(T::from(99));
                         slots.iter().position(|&original| original == ptr)
                     })
                     .collect();
@@ -2125,4 +2125,42 @@ fn batched_erase_matches_scalar_refill_order_for_all_slot_patterns() {
 
     check::<u8>();
     check::<u32>();
+}
+
+#[test]
+fn safe_insertions_borrow_the_new_value() {
+    let mut hive = Hive::new();
+    *hive.insert(1) += 1;
+    *hive.emplace(|| 3) += 1;
+    *hive.insert_with(|value| *value = 5) += 1;
+    assert!(hive.iter().copied().eq([2, 4, 6]));
+    #[cfg(feature = "pin-init")]
+    {
+        *hive.insert_pin_init::<_, Infallible>(7).unwrap() += 1;
+        assert_eq!(hive.iter().next_back(), Some(&8));
+    }
+}
+
+#[test]
+fn retain_mut_defers_erasure_until_all_predicates_return() {
+    let mut h = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+    h.extend(0..13);
+    h.retain(|x| !matches!(*x, 2 | 9));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        h.retain_mut(|x| {
+            *x += 100;
+            assert_ne!(*x, 105);
+            false
+        });
+    }));
+    assert!(result.is_err());
+    assert!(h
+        .iter()
+        .copied()
+        .eq([100, 101, 103, 104, 105, 6, 7, 8, 10, 11, 12]));
+    h.retain_mut(|x| {
+        *x *= 2;
+        *x < 100
+    });
+    assert!(h.iter().copied().eq([12, 14, 16, 20, 22, 24]));
 }

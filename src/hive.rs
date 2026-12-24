@@ -124,11 +124,11 @@ impl BlockCapacityLimits {
 /// use hive::Hive;
 ///
 /// let mut hive = Hive::new();
-/// let a = hive.insert(10);
-/// let b = hive.insert(20);
+/// let a = hive.insert_raw(10);
+/// let b = hive.insert_raw(20);
 ///
-/// unsafe { hive.erase(b); }
-/// let reused = hive.insert(30);
+/// unsafe { hive.erase_raw(b); }
+/// let reused = hive.insert_raw(30);
 /// assert_eq!(reused, b); // erased slot reused immediately
 /// ```
 pub struct Hive<T, A: Allocator = Global> {
@@ -454,11 +454,8 @@ impl<T, A: Allocator> Hive<T, A> {
     /// use hive::Hive;
     ///
     /// let mut hive = Hive::new();
-    /// let first = hive.insert(1);
-    /// hive.insert(2);
-    /// // SAFETY: The pointer refers to a live element in this hive, and no
-    /// // references to that element are held.
-    /// unsafe { hive.erase(first) };
+    /// hive.extend([1, 2]);
+    /// hive.retain(|&x| x != 1);
     /// hive.insert(3);
     /// assert!(hive.iter().copied().eq([3, 2]));
     /// ```
@@ -482,13 +479,13 @@ impl<T, A: Allocator> Hive<T, A> {
     ///
     /// ```
     /// let mut hive = hive::Hive::new();
-    /// let address = hive.insert(42).addr();
+    /// let address = hive.insert_raw(42).addr();
     /// // An address returned through FFI need not carry the original provenance.
     /// let key = core::ptr::without_provenance(address);
-    /// assert_eq!(hive.get(key), Some(&42));
-    /// assert_eq!(hive.get(core::ptr::null()), None);
+    /// assert_eq!(hive.get_raw(key), Some(&42));
+    /// assert_eq!(hive.get_raw(core::ptr::null()), None);
     /// ```
-    pub fn get(&self, ptr: *const T) -> Option<&T> {
+    pub fn get_raw(&self, ptr: *const T) -> Option<&T> {
         let cursor = self.cursor_from_ptr(ptr)?;
         // SAFETY: The checked slot is live and shared for the hive borrow.
         unsafe { Some(&*cursor.element) }
@@ -496,17 +493,17 @@ impl<T, A: Allocator> Hive<T, A> {
 
     /// Returns a mutable reference to the current occupant at this address.
     ///
-    /// Accepts the same address keys as [`get`](Self::get). Exclusive access
+    /// Accepts the same address keys as [`get_raw`](Self::get_raw). Exclusive access
     /// comes from borrowing the hive mutably.
     ///
     /// ```compile_fail,E0499
     /// let mut hive = hive::Hive::new();
-    /// let key = hive.insert(42);
-    /// let value = hive.get_mut(key).unwrap();
+    /// let key = hive.insert_raw(42);
+    /// let value = hive.get_raw_mut(key).unwrap();
     /// hive.clear();
     /// *value += 1;
     /// ```
-    pub fn get_mut(&mut self, ptr: *const T) -> Option<&mut T> {
+    pub fn get_raw_mut(&mut self, ptr: *const T) -> Option<&mut T> {
         let cursor = self.cursor_from_ptr(ptr)?;
         // SAFETY: The cursor points into the group's writable allocation.
         // The exclusive hive borrow covers the live slot for the result's lifetime.
@@ -516,9 +513,9 @@ impl<T, A: Allocator> Hive<T, A> {
     /// Iterates from the current occupant at this address, inclusive.
     ///
     /// Accepts the same address keys and returns `None` on the same misses
-    /// as [`get`](Self::get). The remaining length is computed from block
+    /// as [`get_raw`](Self::get_raw). The remaining length is computed from block
     /// counts, scanning at most the starting block's skipfield.
-    pub fn iter_from(&self, ptr: *const T) -> Option<Iter<'_, T, A>> {
+    pub fn iter_from_raw(&self, ptr: *const T) -> Option<Iter<'_, T, A>> {
         let cursor = self.cursor_from_ptr(ptr)?;
         // SAFETY: The checked cursor starts a live suffix of this borrowed
         // hive. Its count and end cursor describe that same suffix.
@@ -530,8 +527,8 @@ impl<T, A: Allocator> Hive<T, A> {
 
     /// Iterates mutably from the current occupant at this address, inclusive.
     ///
-    /// Address matching and length computation follow [`iter_from`](Self::iter_from).
-    pub fn iter_mut_from(&mut self, ptr: *const T) -> Option<IterMut<'_, T, A>> {
+    /// Address matching and length computation follow [`iter_from_raw`](Self::iter_from_raw).
+    pub fn iter_mut_from_raw(&mut self, ptr: *const T) -> Option<IterMut<'_, T, A>> {
         let cursor = self.cursor_from_ptr(ptr)?;
         // SAFETY: The checked cursor and exact suffix count restrict IterMut
         // to distinct live slots covered by the exclusive hive borrow.
@@ -836,7 +833,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 // The destination was fully reserved before transferring ownership.
                 // Move between disjoint slots without a T-sized stack temporary.
                 // The old groups are freed without dropping the moved values.
-                temp.insert_with_uninit(|slot| {
+                temp.insert_with_uninit_raw(|slot| {
                     core::ptr::copy_nonoverlapping(cur.element, slot.as_mut_ptr(), 1);
                 });
                 if i + 1 < count {
@@ -859,6 +856,44 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 // ── Insert ──
 
 impl<T, A: Allocator + Clone> Hive<T, A> {
+    /// Inserts a value and borrows it until the last use of the returned reference.
+    ///
+    /// ```
+    /// let mut hive = hive::Hive::new();
+    /// *hive.insert(40) += 2;
+    /// assert_eq!(hive.iter().next(), Some(&42));
+    /// ```
+    pub fn insert(&mut self, value: T) -> &mut T {
+        // SAFETY: The new slot is initialized, unique, and borrowed through self.
+        unsafe { &mut *self.insert_raw_mut(value) }
+    }
+
+    /// Constructs the value before reserving a slot. A panic leaves the hive unchanged.
+    pub fn emplace<F: FnOnce() -> T>(&mut self, f: F) -> &mut T {
+        self.insert(f())
+    }
+
+    /// Inserts a default value, then runs `f` on it. If `f` panics, the value stays inserted.
+    pub fn insert_with<F: FnOnce(&mut T)>(&mut self, f: F) -> &mut T
+    where
+        T: Default,
+    {
+        // SAFETY: The callback borrow has ended and the new slot is still live.
+        unsafe { &mut *self.insert_with_raw_mut(f) }
+    }
+
+    /// Initializes an `Unpin` value in place and borrows it on success.
+    /// See [`Self::insert_pin_init_raw`] for error and panic behavior.
+    #[cfg(feature = "pin-init")]
+    pub fn insert_pin_init<I: Init<T, E>, E>(&mut self, init: I) -> Result<&mut T, E>
+    where
+        T: Unpin,
+    {
+        let ptr = self.insert_pin_init_raw_mut(init)?;
+        // SAFETY: Success committed a fresh, initialized slot.
+        Ok(unsafe { &mut *ptr })
+    }
+
     /// Inserts an element and returns a stable raw pointer to it.
     ///
     /// Inserting or erasing other elements preserves this address. See
@@ -871,63 +906,68 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// use hive::Hive;
     ///
     /// let mut hive = Hive::new();
-    /// let p = hive.insert(42);
+    /// let p = hive.insert_raw(42);
     /// unsafe { assert_eq!(*p, 42); }
     /// ```
-    pub fn insert(&mut self, value: T) -> *const T {
-        self.insert_raw(value)
+    pub fn insert_raw(&mut self, value: T) -> *const T {
+        self.insert_raw_mut(value)
     }
 
     /// Inserts an element and returns a stable mutable raw pointer to it.
     ///
-    /// See [`insert`](Hive::insert).
-    pub fn insert_mut(&mut self, value: T) -> *mut T {
-        self.insert_raw_mut(value)
+    /// See [`insert_raw`](Hive::insert_raw).
+    pub fn insert_raw_mut(&mut self, value: T) -> *mut T {
+        // SAFETY: Writing a value cannot unwind and initializes exactly one slot.
+        unsafe {
+            self.insert_raw_mut_with(|slot| {
+                slot.write(value);
+            })
+        }
     }
 
     /// Constructs an element from a closure and inserts it.
     ///
-    /// This is the safe counterpart to [`insert_with_uninit`](Hive::insert_with_uninit).
+    /// This is the safe counterpart to [`insert_with_uninit_raw`](Hive::insert_with_uninit_raw).
     /// The closure returns a fully initialized `T`, so there is no
     /// `MaybeUninit<T>` safety contract. The closure is evaluated before a
     /// hive slot is reserved — if it panics, the hive is unchanged.
-    pub fn emplace<F>(&mut self, f: F) -> *const T
+    pub fn emplace_raw<F>(&mut self, f: F) -> *const T
     where
         F: FnOnce() -> T,
     {
-        self.insert(f())
+        self.insert_raw(f())
     }
 
     /// Constructs an element from a closure, inserts it, and returns a mutable
     /// raw pointer.
     ///
-    /// See [`emplace`](Hive::emplace).
-    pub fn emplace_mut<F>(&mut self, f: F) -> *mut T
+    /// See [`emplace_raw`](Hive::emplace_raw).
+    pub fn emplace_raw_mut<F>(&mut self, f: F) -> *mut T
     where
         F: FnOnce() -> T,
     {
-        self.insert_mut(f())
+        self.insert_raw_mut(f())
     }
 
     /// Inserts `T::default()`, then calls `f` on the initialized element before
     /// returning a stable pointer.
     ///
-    /// Unlike [`insert_with_uninit`](Hive::insert_with_uninit), this method is
+    /// Unlike [`insert_with_uninit_raw`](Hive::insert_with_uninit_raw), this method is
     /// safe: `f` receives an initialized `&mut T`. If `f` panics, the default
     /// value remains in the hive and will be dropped when the hive is.
-    pub fn insert_with<F>(&mut self, f: F) -> *const T
+    pub fn insert_with_raw<F>(&mut self, f: F) -> *const T
     where
         T: Default,
         F: FnOnce(&mut T),
     {
-        self.insert_with_mut(f)
+        self.insert_with_raw_mut(f)
     }
 
     /// Inserts `T::default()`, then calls `f` on the initialized element before
     /// returning a stable mutable pointer.
     ///
-    /// See [`insert_with`](Hive::insert_with).
-    pub fn insert_with_mut<F>(&mut self, f: F) -> *mut T
+    /// See [`insert_with_raw`](Hive::insert_with_raw).
+    pub fn insert_with_raw_mut<F>(&mut self, f: F) -> *mut T
     where
         T: Default,
         F: FnOnce(&mut T),
@@ -972,12 +1012,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// For fallible in-place initialization of `Unpin` values, enable the
     #[cfg_attr(
         feature = "pin-init",
-        doc = "`pin-init` feature and use [`insert_pin_init`](Hive::insert_pin_init) or\n\
-               [`insert_pin_init_mut`](Hive::insert_pin_init_mut) instead."
+        doc = "`pin-init` feature and use [`Self::insert_pin_init`] instead."
     )]
     #[cfg_attr(
         not(feature = "pin-init"),
-        doc = "`pin-init` feature and use `insert_pin_init` or `insert_pin_init_mut` instead."
+        doc = "`pin-init` feature and use `insert_pin_init` instead."
     )]
     ///
     /// # Safety
@@ -990,7 +1029,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///   hive may reserve or relink internal storage before invoking the
     ///   closure, so unwinding from the closure may leave internal bookkeeping
     ///   inconsistent.
-    pub unsafe fn insert_with_uninit<F>(&mut self, f: F) -> *const T
+    pub unsafe fn insert_with_uninit_raw<F>(&mut self, f: F) -> *const T
     where
         F: FnOnce(&mut MaybeUninit<T>),
     {
@@ -1001,8 +1040,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// # Safety
     ///
-    /// See [`insert_with_uninit`](Hive::insert_with_uninit).
-    pub unsafe fn insert_with_uninit_mut<F>(&mut self, f: F) -> *mut T
+    /// See [`insert_with_uninit_raw`](Hive::insert_with_uninit_raw).
+    pub unsafe fn insert_with_uninit_raw_mut<F>(&mut self, f: F) -> *mut T
     where
         F: FnOnce(&mut MaybeUninit<T>),
     {
@@ -1026,7 +1065,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// use hive::Hive;
     ///
     /// let mut hive = Hive::new();
-    /// hive.insert_pin_init::<_, Infallible>(PhantomPinned).unwrap();
+    /// hive.insert_pin_init_raw::<_, Infallible>(PhantomPinned).unwrap();
     /// ```
     ///
     /// # Panics
@@ -1034,19 +1073,20 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// The process aborts if the initializer unwinds. Use `Err` to report a
     /// recoverable initialization failure.
     #[cfg(feature = "pin-init")]
-    pub fn insert_pin_init<I, E>(&mut self, init: I) -> Result<*const T, E>
+    pub fn insert_pin_init_raw<I, E>(&mut self, init: I) -> Result<*const T, E>
     where
         T: Unpin,
         I: Init<T, E>,
     {
-        self.insert_pin_init_mut(init).map(|ptr| ptr as *const T)
+        self.insert_pin_init_raw_mut(init)
+            .map(|ptr| ptr as *const T)
     }
 
     /// Pin-initializes an element in-place and returns a mutable raw pointer.
     ///
-    /// See [`insert_pin_init`](Hive::insert_pin_init).
+    /// See [`insert_pin_init_raw`](Hive::insert_pin_init_raw).
     #[cfg(feature = "pin-init")]
-    pub fn insert_pin_init_mut<I, E>(&mut self, init: I) -> Result<*mut T, E>
+    pub fn insert_pin_init_raw_mut<I, E>(&mut self, init: I) -> Result<*mut T, E>
     where
         T: Unpin,
         I: Init<T, E>,
@@ -1058,18 +1098,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 return Err(error);
             }
             Ok(ptr.as_ptr())
-        }
-    }
-
-    fn insert_raw(&mut self, value: T) -> *const T {
-        self.insert_raw_mut(value)
-    }
-
-    fn insert_raw_mut(&mut self, value: T) -> *mut T {
-        unsafe {
-            self.insert_raw_mut_with(|slot| {
-                slot.write(value);
-            })
         }
     }
 
@@ -1485,11 +1513,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// # Safety
     ///
     /// `element_ptr` must be a valid pointer previously returned by this hive
-    /// (via [`insert`](Hive::insert), [`insert_mut`](Hive::insert_mut), an
-    /// iterator, [`get`](Hive::get)/[`get_mut`](Hive::get_mut), etc.) to an
-    /// element that has not already been erased. The caller must drop or
-    /// [`core::mem::forget`] any outstanding `&T` or `&mut T` references to the
-    /// element before calling `erase`.
+    /// (via [`insert_raw`](Hive::insert_raw), [`insert_raw_mut`](Hive::insert_raw_mut), an
+    /// iterator, [`get_raw`](Hive::get_raw)/[`get_raw_mut`](Hive::get_raw_mut), etc.) to an
+    /// element that has not already been erased. No references to that
+    /// element may remain live. Reuse of the address does not renew an
+    /// erased pointer's permission to erase the replacement.
     ///
     /// # Panics
     ///
@@ -1499,11 +1527,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// # Panic safety
     ///
     /// If `T::drop` panics, the slot is still erased during unwinding.
-    pub unsafe fn erase(&mut self, element_ptr: *const T) {
-        self.erase_raw(element_ptr, EraseOrder::Arbitrary);
+    pub unsafe fn erase_raw(&mut self, element_ptr: *const T) {
+        self.erase_ordered(element_ptr, EraseOrder::Arbitrary);
     }
 
-    unsafe fn erase_raw(&mut self, element_ptr: *const T, order: EraseOrder) {
+    unsafe fn erase_ordered(&mut self, element_ptr: *const T, order: EraseOrder) {
         let (group, index) = self
             .find_occupied_slot(element_ptr)
             .expect("element is not live");
@@ -1812,13 +1840,34 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// assert_eq!(hive.len(), 1);
     /// ```
     pub fn retain<F: FnMut(&T) -> bool>(&mut self, mut f: F) {
+        // SAFETY: retain_by visits only live slots, once each.
+        self.retain_by(|ptr| f(unsafe { &*ptr }));
+    }
+
+    /// Visits each element in iteration order and keeps it if `f` returns true.
+    ///
+    /// Erasure starts after the last predicate call. If the predicate panics,
+    /// mutations already made persist and no elements have been erased.
+    ///
+    /// ```
+    /// let mut h: hive::Hive<_> = (1..=3).collect();
+    /// h.retain_mut(|n| { *n *= 2; *n > 2 });
+    /// assert!(h.iter().copied().eq([4, 6]));
+    /// ```
+    pub fn retain_mut<F: FnMut(&mut T) -> bool>(&mut self, mut f: F) {
+        // SAFETY: The exclusive borrow covers all slots. Each callback
+        // reborrows only its own slot and ends before any destruction.
+        self.retain_by(|ptr| f(unsafe { &mut *ptr }));
+    }
+
+    fn retain_by(&mut self, mut keep: impl FnMut(*mut T) -> bool) {
         let mut to_erase: alloc::vec::Vec<*mut T> = alloc::vec::Vec::new();
         unsafe {
             let mut cur = self.begin;
             let count = self.len;
             for i in 0..count {
                 let elem_ptr = cur.element.cast_mut();
-                if !f(&*elem_ptr) {
+                if !keep(elem_ptr) {
                     to_erase.push(elem_ptr);
                 }
                 if i + 1 < count {
@@ -2491,10 +2540,10 @@ mod tests {
         for hint in [None, hive.head, middle, hive.tail] {
             hive.lookup_hint.set(hint);
             ADDRESS_CHECKS.set(0);
-            assert!(hive.get(&foreign).is_none());
+            assert!(hive.get_raw(&foreign).is_none());
             assert_eq!(ADDRESS_CHECKS.get(), 3);
             ADDRESS_CHECKS.set(0);
-            assert!(hive.get(core::ptr::null()).is_none());
+            assert!(hive.get_raw(core::ptr::null()).is_none());
             assert_eq!(ADDRESS_CHECKS.get(), 0);
         }
     }
@@ -2535,12 +2584,12 @@ mod tests {
     #[test]
     fn erase_reversed_batches_restarts_at_the_head() {
         let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
-        let slots: alloc::vec::Vec<_> = (0..32).map(|i| hive.insert(i)).collect();
+        let slots: alloc::vec::Vec<_> = (0..32).map(|i| hive.insert_raw(i)).collect();
         for batch in slots.chunks(8) {
             for half in batch.rchunks(4) {
                 for &slot in half.iter().rev() {
                     // SAFETY: Each inserted slot is erased exactly once.
-                    unsafe { hive.erase(slot) };
+                    unsafe { hive.erase_raw(slot) };
                 }
                 // After the second group empties, the first is at the head.
                 // A successor hint would scan the entire suffix to reach it.

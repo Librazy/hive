@@ -10,12 +10,12 @@ fn stable_sort_preserves_live_slots_and_erased_runs() {
             .map(|id| {
                 let mut value = [id; N];
                 value[0] = id % 3;
-                h.insert(value)
+                h.insert_raw(value)
             })
             .collect();
         // Leading, interior and trailing runs, a dense block and a partial tail.
         for i in [0, 1, 4, 6, 7, 17, 18, 24, 27] {
-            unsafe { h.erase(slots[i]) };
+            unsafe { h.erase_raw(slots[i]) };
         }
         let live: Vec<_> = h.iter().map(std::ptr::from_ref).collect();
         let mut expected: Vec<_> = h.iter().copied().collect();
@@ -23,8 +23,8 @@ fn stable_sort_preserves_live_slots_and_erased_runs() {
         h.sort_by(|a, b| a[0].cmp(&b[0]));
         assert!(h.iter().eq(&expected));
         assert!(h.iter().map(std::ptr::from_ref).eq(live));
-        assert!(h.get(slots[27]).is_none());
-        assert_eq!(h.insert([42; N]), slots[27]);
+        assert!(h.get_raw(slots[27]).is_none());
+        assert_eq!(h.insert_raw([42; N]), slots[27]);
     }
     check::<2>(); // compact skipfield
     check::<3>(); // four-byte slot
@@ -78,14 +78,14 @@ fn non_copy_values_and_comparator_writes_survive_unwind() {
         let mut h = Hive::try_new(BlockCapacityLimits::new(7, 7)).unwrap();
         let slots: Vec<_> = (0..80)
             .map(|i| {
-                h.insert(wrap(Item {
+                h.insert_raw(wrap(Item {
                     id: i * 37 % 80,
                     visits: Cell::new(0),
                     drops,
                 }))
             })
             .collect();
-        unsafe { h.erase(slots[8]) };
+        unsafe { h.erase_raw(slots[8]) };
         let mut expected: Vec<_> = h.iter().map(|v| v.borrow().id).collect();
         expected.sort();
         let mut calls = 0;
@@ -137,7 +137,7 @@ fn indirect_sort_rotates_cycles_of_large_aligned_values() {
     let slots: Vec<_> = keys
         .into_iter()
         .map(|key| {
-            hive.insert(Item {
+            hive.insert_raw(Item {
                 key,
                 payload: [key; 1024],
                 drops: &drops,
