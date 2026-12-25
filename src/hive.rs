@@ -355,15 +355,12 @@ impl<T, A: Allocator> Hive<T, A> {
                 }
                 backward = (*gp).prev;
             }
+            // The hint and both directions cover the entire active list.
+            return None;
         }
 
         let mut g = self.head;
         while let Some(group) = g {
-            if self.lookup_hint.get() == Some(group) {
-                g = (*group.as_ptr()).next;
-                continue;
-            }
-
             let gp = group.as_ptr();
             if (*gp).contains_address(element) {
                 self.lookup_hint.set(Some(group));
@@ -374,6 +371,9 @@ impl<T, A: Allocator> Hive<T, A> {
         None
     }
     unsafe fn find_occupied_slot(&self, ptr: *const T) -> Option<(NonNull<Group<T, A>>, u16)> {
+        if ptr.is_null() {
+            return None;
+        }
         let byte_ptr = ptr as *const u8;
         let group = self.find_group_for(byte_ptr)?;
         let gp = group.as_ptr();
@@ -2467,6 +2467,25 @@ impl<T: core::fmt::Debug, A: Allocator> core::fmt::Debug for Hive<T, A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn lookup_misses_check_each_group_once_and_skip_null() {
+        use crate::group::ADDRESS_CHECKS;
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+        hive.extend(0..12);
+        let middle = unsafe { hive.head.unwrap().as_ref().next };
+        let foreign = 42;
+        for hint in [None, hive.head, middle, hive.tail] {
+            hive.lookup_hint.set(hint);
+            ADDRESS_CHECKS.set(0);
+            assert!(hive.get(&foreign).is_none());
+            assert_eq!(ADDRESS_CHECKS.get(), 3);
+            ADDRESS_CHECKS.set(0);
+            assert!(hive.get(core::ptr::null()).is_none());
+            assert_eq!(ADDRESS_CHECKS.get(), 0);
+        }
+    }
 
     #[test]
     fn moving_group_to_reserve_clears_only_its_own_hint() {

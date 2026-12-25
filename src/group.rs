@@ -6,6 +6,11 @@ use core::marker::PhantomData;
 use core::mem::{align_of, size_of};
 use core::ptr::NonNull;
 
+#[cfg(all(test, feature = "std"))]
+std::thread_local! {
+    pub(crate) static ADDRESS_CHECKS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 pub(crate) struct Group<T, A: Allocator> {
     pub(crate) allocation: NonNull<u8>,
     pub(crate) next: Option<NonNull<Group<T, A>>>,
@@ -193,6 +198,8 @@ impl<T, A: Allocator> Group<T, A> {
     // Check addresses only. An old pointer may have different provenance
     // from the current allocation at the same address.
     pub(crate) unsafe fn contains_address(&self, element: *const u8) -> bool {
+        #[cfg(all(test, feature = "std"))]
+        ADDRESS_CHECKS.set(ADDRESS_CHECKS.get() + 1);
         let base = self.elements_base();
         let end = base.add(self.constructed as usize * Self::SLOT_SIZE);
         element >= base && element < end
