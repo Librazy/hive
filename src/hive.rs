@@ -19,9 +19,9 @@
 //!
 //! # Stable pointers
 //!
-//! Pointers returned by insertion methods remain valid until the element is
-//! erased. Erasing or inserting other elements never moves existing ones. This
-//! is the primary motivation for `Hive` over `Vec` and `VecDeque`.
+//! Inserting or erasing other elements preserves live slot addresses.
+//! Compaction during [`reshape`](Hive::reshape) or [`shrink_to_fit`](Hive::shrink_to_fit)
+//! invalidates pointers to all live elements. See [pointer stability](Hive#pointer-stability).
 
 use crate::allocator::{Allocator, Global};
 use core::cell::Cell;
@@ -105,11 +105,12 @@ impl BlockCapacityLimits {
 ///
 /// # Pointer stability
 ///
-/// Raw pointers from [`insert`](Hive::insert) and
-/// [`insert_mut`](Hive::insert_mut) remain valid until the element is erased or
-/// an operation explicitly compacts/reallocates groups, such as
-/// [`reshape`](Hive::reshape) or some [`shrink_to_fit`](Hive::shrink_to_fit)
-/// calls. Inserting other elements never moves existing ones.
+/// Inserting or erasing other elements preserves the address of a live slot.
+/// Erasing the element invalidates its pointer, even if the slot is reused.
+/// When [`reshape`](Hive::reshape) or [`shrink_to_fit`](Hive::shrink_to_fit)
+/// compacts the hive, all live elements move and their old pointers become
+/// invalid. Use [`trim_capacity`](Hive::trim_capacity) to release empty
+/// groups while preserving live pointers.
 ///
 /// [`sort`](Hive::sort) and [`sort_by`](Hive::sort_by) preserve occupied slot
 /// addresses while rearranging the values in those slots. A saved pointer
@@ -860,11 +861,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 impl<T, A: Allocator + Clone> Hive<T, A> {
     /// Inserts an element and returns a stable raw pointer to it.
     ///
-    /// The pointer remains valid until the element is erased via
-    /// [`erase`](Hive::erase), [`retain`](Hive::retain), or until an operation
-    /// explicitly compacts/reallocates groups, such as [`reshape`](Hive::reshape)
-    /// or some [`shrink_to_fit`](Hive::shrink_to_fit) calls. Other insertions
-    /// and erasures never move this element.
+    /// Inserting or erasing other elements preserves this address. See
+    /// [pointer stability](Hive#pointer-stability) for the effects of
+    /// erasure, compaction and sorting.
     ///
     /// # Examples
     ///
@@ -966,8 +965,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// The closure receives a `&mut MaybeUninit<T>` pointing to uninitialized
     /// memory inside a hive slot. It must initialize the slot exactly once and
-    /// must not unwind. The returned pointer is stable until the element is
-    /// erased.
+    /// must not unwind. Compaction during [`reshape`](Self::reshape) or
+    /// [`shrink_to_fit`](Self::shrink_to_fit) can invalidate the returned
+    /// pointer. See [pointer stability](Hive#pointer-stability).
     ///
     /// For fallible in-place initialization of `Unpin` values, enable the
     #[cfg_attr(
@@ -1017,7 +1017,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// allocation that may be retained for later reuse.
     ///
     /// The pointer remains stable across insertions and erasure of other
-    /// elements. Operations such as `reshape` may move the value.
+    /// elements. Compaction during [`reshape`](Self::reshape) or
+    /// [`shrink_to_fit`](Self::shrink_to_fit) can move the value.
     /// Use a pool's pinned guard for values that need to remain pinned.
     ///
     /// ```compile_fail
