@@ -104,20 +104,24 @@ impl<T, A: Allocator> Group<T, A> {
             .expect("hive: group allocation failed")
             .cast::<Group<T, A>>();
 
-        let alloc_block = match allocator.allocate(elem_layout) {
-            Ok(block) => block,
-            Err(_) => {
-                // The group header has not been initialized yet, but its
-                // allocation must still be released if the data allocation
-                // fails.
+        // Until the data allocation succeeds, the uninitialized header
+        // must also be released on an allocator panic.
+        struct HeaderGuard<'a, T, A: Allocator>(&'a A, NonNull<Group<T, A>>);
+        impl<T, A: Allocator> Drop for HeaderGuard<'_, T, A> {
+            fn drop(&mut self) {
+                // SAFETY: This is the original allocator and header layout.
                 unsafe {
-                    allocator.deallocate(group_ptr.cast::<u8>(), group_layout);
-                }
-                panic!("hive: element block allocation failed");
+                    self.0
+                        .deallocate(self.1.cast(), Layout::new::<Group<T, A>>())
+                };
             }
-        };
-
-        let allocation: NonNull<u8> = alloc_block.cast::<u8>();
+        }
+        let header = HeaderGuard(&allocator, group_ptr);
+        let allocation = allocator
+            .allocate(elem_layout)
+            .expect("hive: element block allocation failed")
+            .cast::<u8>();
+        core::mem::forget(header);
 
         let skipfield_base =
             unsafe { allocation.as_ptr().add(Self::SLOT_SIZE * capacity as usize) };

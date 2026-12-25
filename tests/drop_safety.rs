@@ -692,3 +692,46 @@ fn bulk_erasure_drops_zero_sized_values_once() {
     drop(hive);
     assert_eq!(DROPS.get(), 11);
 }
+
+#[test]
+fn owning_drop_releases_both_lists_after_allocator_panic() {
+    for consuming in [false, true] {
+        let allocator = counting_allocator();
+        let mut hive = Hive::try_new_in(allocator.clone(), BlockCapacityLimits::new(3, 3)).unwrap();
+        hive.reserve(12);
+        hive.extend(0..5);
+        allocator.panic_on_drop.store(true, Ordering::SeqCst);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            if consuming {
+                drop(hive.into_iter());
+            } else {
+                drop(hive);
+            }
+        }));
+        assert!(result.is_err());
+        assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn panicking_data_allocation_releases_header() {
+    #[derive(Clone)]
+    struct FailSecond(PanickingAllocator);
+
+    unsafe impl Allocator for FailSecond {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            assert_eq!(self.0.blocks.load(Ordering::SeqCst), 0, "second allocation");
+            self.0.allocate(layout)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            unsafe { self.0.deallocate(ptr, layout) }
+        }
+    }
+
+    let allocator = counting_allocator();
+    let mut hive = Hive::<u32, _>::new_in(FailSecond(allocator.clone()));
+    assert!(catch_unwind(AssertUnwindSafe(|| hive.reserve(1))).is_err());
+    assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
+    assert_eq!(hive.capacity(), 0);
+}

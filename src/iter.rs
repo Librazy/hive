@@ -519,6 +519,19 @@ impl<T, A: Allocator> DropGuard<T, A> {
             }
         }
     }
+
+    fn release_groups(&mut self) {
+        for current in [&mut self.head, &mut self.reserved] {
+            while let Some(group) = *current {
+                // SAFETY: Both lists are exclusively owned. Advance before
+                // dropping the allocator so cleanup can resume on unwind.
+                unsafe {
+                    *current = group.as_ref().next;
+                    Group::deallocate_group(group);
+                }
+            }
+        }
+    }
 }
 
 impl<T, A: Allocator> Drop for DropGuard<T, A> {
@@ -526,16 +539,7 @@ impl<T, A: Allocator> Drop for DropGuard<T, A> {
         // Normally exhausted by the caller. If a destructor panicked, finish
         // the remaining suffix while both group lists are still allocated.
         self.drop_remaining();
-        for mut current in [self.head, self.reserved] {
-            while let Some(group) = current {
-                // SAFETY: The guard owns both lists. Read the link before
-                // freeing the group, and release each group exactly once.
-                unsafe {
-                    current = group.as_ref().next;
-                    Group::deallocate_group(group);
-                }
-            }
-        }
+        self.release_groups();
     }
 }
 
@@ -564,4 +568,5 @@ pub(crate) unsafe fn drop_elements_and_groups<T, A: Allocator>(
         reserved,
     };
     guard.drop_remaining();
+    guard.release_groups();
 }
