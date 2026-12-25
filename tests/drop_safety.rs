@@ -79,7 +79,7 @@ fn clear_panic_preserves_the_unvisited_suffix_across_blocks() {
             .eq(remaining.iter().rev().copied()));
         for (i, ptr) in ptrs.into_iter().enumerate() {
             assert_eq!(
-                unsafe { hive.get(ptr) }.map(|v| v.id),
+                hive.get(ptr).map(|v| v.id),
                 remaining.contains(&i).then_some(i)
             );
         }
@@ -590,7 +590,7 @@ fn retain_and_unique_by_preserve_panic_semantics_across_groups() {
         assert!(hive.iter().map(|x| x.id).eq([0].into_iter().chain(9..18)));
 
         for id in [0, 9, 17] {
-            assert_eq!(unsafe { hive.get(slots[id]) }.unwrap().id, id as u32);
+            assert_eq!(hive.get(slots[id]).unwrap().id, id as u32);
         }
         hive.trim_capacity();
         drop(hive);

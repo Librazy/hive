@@ -23,7 +23,7 @@ fn stable_sort_preserves_live_slots_and_erased_runs() {
         h.sort_by(|a, b| a[0].cmp(&b[0]));
         assert!(h.iter().eq(&expected));
         assert!(h.iter().map(std::ptr::from_ref).eq(live));
-        assert!(unsafe { h.get(slots[27]) }.is_none());
+        assert!(h.get(slots[27]).is_none());
         assert_eq!(h.insert([42; N]), slots[27]);
     }
     check::<2>(); // compact skipfield

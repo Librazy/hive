@@ -389,9 +389,13 @@ impl<T, A: Allocator> Hive<T, A> {
         Some((group, index))
     }
 
-    unsafe fn cursor_from_ptr(&self, ptr: *const T) -> Option<Cursor<T, A>> {
-        let (group, index) = self.find_occupied_slot(ptr)?;
-        Some(Cursor::at(group, index as usize))
+    fn cursor_from_ptr(&self, ptr: *const T) -> Option<Cursor<T, A>> {
+        // SAFETY: Only the hive's live group metadata is read. The input
+        // serves only for address comparisons and integer subtraction.
+        let (group, index) = unsafe { self.find_occupied_slot(ptr)? };
+        // SAFETY: The address matched an exact slot below constructed with
+        // a zero skipfield. Derive the cursor from the group's allocation.
+        Some(unsafe { Cursor::at(group, index as usize) })
     }
 
     unsafe fn count_from_cursor(&self, cursor: Cursor<T, A>) -> usize {
@@ -466,66 +470,74 @@ impl<T, A: Allocator> Hive<T, A> {
         unsafe { IterMut::new(self.begin, self.end_cursor(), self.len) }
     }
 
-    /// Returns a shared reference for a pointer previously returned by this
-    /// hive.
+    /// Returns the current occupant of the slot at the address of `ptr`.
     ///
-    /// Returns `None` if the address does not identify a live slot. If the
-    /// address was reused, it identifies the current occupant.
+    /// Only the address is used. The pointer is never dereferenced and may
+    /// be null, dangling, from another allocation, or without provenance.
+    /// Returns `None` unless the address exactly matches a live slot's start.
     ///
-    /// # Safety
+    /// After slot reuse or sorting, the same address may select a different
+    /// value. A match does not make the input pointer safe to dereference.
     ///
-    /// `ptr` must be either null, a valid pointer returned by this hive for an
-    /// element that has not been erased, or a pointer previously returned by
-    /// this hive that has since been erased. The caller must ensure shared
-    /// access to the current occupant is permitted for the returned borrow.
-    pub unsafe fn get(&self, ptr: *const T) -> Option<&T> {
-        let cursor = unsafe { self.cursor_from_ptr(ptr)? };
+    /// ```
+    /// let mut hive = hive::Hive::new();
+    /// let address = hive.insert(42).addr();
+    /// // An address returned through FFI need not carry the original provenance.
+    /// let key = core::ptr::without_provenance(address);
+    /// assert_eq!(hive.get(key), Some(&42));
+    /// assert_eq!(hive.get(core::ptr::null()), None);
+    /// ```
+    pub fn get(&self, ptr: *const T) -> Option<&T> {
+        let cursor = self.cursor_from_ptr(ptr)?;
+        // SAFETY: The checked slot is live and shared for the hive borrow.
         unsafe { Some(&*cursor.element) }
     }
 
-    /// Returns a mutable reference for a pointer previously returned by this
-    /// hive.
+    /// Returns a mutable reference to the current occupant at this address.
     ///
-    /// Returns `None` under the same conditions as [`get`](Hive::get).
+    /// Accepts the same address keys as [`get`](Self::get). Exclusive access
+    /// comes from borrowing the hive mutably.
     ///
-    /// # Safety
-    ///
-    /// See [`get`](Hive::get). The caller must also ensure there are no other
-    /// `&T` or `&mut T` references to the same element for the duration of the
-    /// returned mutable borrow.
-    pub unsafe fn get_mut(&mut self, ptr: *const T) -> Option<&mut T> {
-        let cursor = unsafe { self.cursor_from_ptr(ptr)? };
+    /// ```compile_fail,E0499
+    /// let mut hive = hive::Hive::new();
+    /// let key = hive.insert(42);
+    /// let value = hive.get_mut(key).unwrap();
+    /// hive.clear();
+    /// *value += 1;
+    /// ```
+    pub fn get_mut(&mut self, ptr: *const T) -> Option<&mut T> {
+        let cursor = self.cursor_from_ptr(ptr)?;
+        // SAFETY: The cursor points into the group's writable allocation.
+        // The exclusive hive borrow covers the live slot for the result's lifetime.
         unsafe { Some(&mut *cursor.element.cast_mut()) }
     }
 
-    /// Returns an iterator over shared references beginning at `ptr`.
+    /// Iterates from the current occupant at this address, inclusive.
     ///
-    /// Returns `None` if `ptr` is not a valid live element.
-    /// The remaining length is computed from block counts, scanning at most
-    /// the starting block's skipfield.
-    ///
-    /// # Safety
-    ///
-    /// See [`get`](Hive::get).
-    pub unsafe fn iter_from(&self, ptr: *const T) -> Option<Iter<'_, T, A>> {
-        let cursor = unsafe { self.cursor_from_ptr(ptr)? };
-        let remaining = unsafe { self.count_from_cursor(cursor) };
-        unsafe { Some(Iter::new(cursor, self.end_cursor(), remaining)) }
+    /// Accepts the same address keys and returns `None` on the same misses
+    /// as [`get`](Self::get). The remaining length is computed from block
+    /// counts, scanning at most the starting block's skipfield.
+    pub fn iter_from(&self, ptr: *const T) -> Option<Iter<'_, T, A>> {
+        let cursor = self.cursor_from_ptr(ptr)?;
+        // SAFETY: The checked cursor starts a live suffix of this borrowed
+        // hive. Its count and end cursor describe that same suffix.
+        unsafe {
+            let remaining = self.count_from_cursor(cursor);
+            Some(Iter::new(cursor, self.end_cursor(), remaining))
+        }
     }
 
-    /// Returns a mutable iterator beginning at `ptr`.
+    /// Iterates mutably from the current occupant at this address, inclusive.
     ///
-    /// Returns `None` if `ptr` is not a valid live element.
-    /// Length computation follows [`iter_from`](Hive::iter_from).
-    ///
-    /// # Safety
-    ///
-    /// See [`get_mut`](Hive::get_mut). Its exclusive access requirement
-    /// applies to every slot the returned iterator can yield.
-    pub unsafe fn iter_mut_from(&mut self, ptr: *const T) -> Option<IterMut<'_, T, A>> {
-        let cursor = unsafe { self.cursor_from_ptr(ptr)? };
-        let remaining = unsafe { self.count_from_cursor(cursor) };
-        unsafe { Some(IterMut::new(cursor, self.end_cursor(), remaining)) }
+    /// Address matching and length computation follow [`iter_from`](Self::iter_from).
+    pub fn iter_mut_from(&mut self, ptr: *const T) -> Option<IterMut<'_, T, A>> {
+        let cursor = self.cursor_from_ptr(ptr)?;
+        // SAFETY: The checked cursor and exact suffix count restrict IterMut
+        // to distinct live slots covered by the exclusive hive borrow.
+        unsafe {
+            let remaining = self.count_from_cursor(cursor);
+            Some(IterMut::new(cursor, self.end_cursor(), remaining))
+        }
     }
 }
 

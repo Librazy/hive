@@ -296,7 +296,7 @@ fn test_emplace() {
     let ptr = h.emplace(|| String::from("hello"));
 
     assert_eq!(h.len(), 1);
-    assert_eq!(unsafe { h.get(ptr) }.unwrap(), "hello");
+    assert_eq!(h.get(ptr).unwrap(), "hello");
 }
 
 #[test]
@@ -333,7 +333,7 @@ fn test_insert_with_default_initialized_slot() {
     });
 
     assert_eq!(h.len(), 1);
-    assert_eq!(unsafe { h.get(ptr) }.unwrap(), "built in place");
+    assert_eq!(h.get(ptr).unwrap(), "built in place");
 }
 
 #[test]
@@ -863,7 +863,7 @@ fn test_sort_by_panic_leaves_hive_valid() {
     assert_eq!(h.len(), 16);
     assert_eq!(drops.get(), 0);
     for ptr in ptrs {
-        assert!(unsafe { h.get(ptr) }.is_some());
+        assert!(h.get(ptr).is_some());
     }
     let mut vals: Vec<i32> = h.iter().map(|v| v.value).collect();
     vals.sort();
@@ -1177,7 +1177,7 @@ fn test_trim_capacity_to_at_or_below_len() {
         let ptr = hive.insert(7);
         hive.trim_capacity_to(target);
         assert_eq!(hive.capacity(), 3);
-        assert_eq!(unsafe { hive.get(ptr) }, Some(&7));
+        assert_eq!(hive.get(ptr), Some(&7));
     }
 }
 
@@ -1202,19 +1202,16 @@ fn test_get_and_iter_from_pointer() {
     let p2 = h.insert(2);
     h.insert(3);
 
-    assert_eq!(unsafe { h.get(p2) }, Some(&2));
+    assert_eq!(h.get(p2), Some(&2));
     assert_eq!(
-        unsafe { h.iter_from(p2) }
-            .unwrap()
-            .copied()
-            .collect::<Vec<_>>(),
+        h.iter_from(p2).unwrap().copied().collect::<Vec<_>>(),
         vec![2, 3]
     );
 
     unsafe {
         h.erase(p1);
     }
-    assert_eq!(unsafe { h.get(p1) }, None);
+    assert_eq!(h.get(p1), None);
 }
 
 #[test]
@@ -1224,8 +1221,8 @@ fn test_get_mut_and_iter_mut_from_pointer() {
     let p2 = h.insert(2);
     h.insert(3);
 
-    *unsafe { h.get_mut(p2) }.unwrap() = 20;
-    for value in unsafe { h.iter_mut_from(p2) }.unwrap() {
+    *h.get_mut(p2).unwrap() = 20;
+    for value in h.iter_mut_from(p2).unwrap() {
         *value += 1;
     }
 
@@ -1239,15 +1236,13 @@ fn test_lookup_rejects_unconstructed_slots_after_group_reuse() {
     let second = hive.insert(2);
     hive.clear();
     assert_eq!(hive.insert(3), first);
-    unsafe {
-        assert_eq!(hive.get(first), Some(&3));
-        assert_eq!(hive.get(second), None);
-        assert_eq!(hive.get_mut(second), None);
-        assert!(hive.iter_from(second).is_none());
-        assert!(hive.iter_mut_from(second).is_none());
-    }
+    assert_eq!(hive.get(first), Some(&3));
+    assert_eq!(hive.get(second), None);
+    assert_eq!(hive.get_mut(second), None);
+    assert!(hive.iter_from(second).is_none());
+    assert!(hive.iter_mut_from(second).is_none());
     assert_eq!(hive.insert(4), second);
-    assert_eq!(unsafe { hive.get(second) }, Some(&4));
+    assert_eq!(hive.get(second), Some(&4));
 }
 
 #[test]
@@ -1737,11 +1732,11 @@ fn test_splice_preserves_element_pointers() {
     );
     for (i, &ptr) in a_ptrs.iter().enumerate() {
         assert_eq!(unsafe { *ptr }, i as i32);
-        assert!(unsafe { a.get(ptr) }.is_some());
+        assert!(a.get(ptr).is_some());
     }
     for (i, &ptr) in b_ptrs.iter().enumerate() {
         assert_eq!(unsafe { *ptr }, 10 + i as i32);
-        assert!(unsafe { a.get(ptr) }.is_some());
+        assert!(a.get(ptr).is_some());
     }
 }
 
@@ -1764,7 +1759,7 @@ fn test_splice_into_empty_preserves_source_pointers_and_reserved_capacity() {
     );
     for (i, &ptr) in b_ptrs.iter().enumerate() {
         assert_eq!(unsafe { *ptr }, i as i32);
-        assert!(unsafe { a.get(ptr) }.is_some());
+        assert!(a.get(ptr).is_some());
     }
 }
 
@@ -1820,7 +1815,7 @@ fn test_splice_incompatible_limits_leaves_both_hives_unchanged() {
     );
     for (i, &ptr) in b_ptrs.iter().enumerate() {
         assert_eq!(unsafe { *ptr }, 10 + i as i32);
-        assert!(unsafe { b.get(ptr) }.is_some());
+        assert!(b.get(ptr).is_some());
     }
 }
 
@@ -2051,10 +2046,10 @@ fn retain_detaches_whole_groups_with_holes_and_a_partial_tail() {
 
         let refilled = hive.insert(T::from(99));
         hive.trim_capacity();
-        let value: u32 = (*unsafe { hive.get(refilled) }.unwrap()).into();
+        let value: u32 = (*hive.get(refilled).unwrap()).into();
         assert_eq!(value, 99);
         for i in kept {
-            let value = unsafe { hive.get(slots[i]) }.unwrap();
+            let value = hive.get(slots[i]).unwrap();
             assert!(core::ptr::eq(value, slots[i]));
             assert_eq!((*value).into(), i as u32);
         }
@@ -2112,7 +2107,7 @@ fn batched_erase_matches_scalar_refill_order_for_all_slot_patterns() {
                 assert!(hive.iter().rev().map(|&v| v.into()).eq(expected.rev()));
                 for (i, &ptr) in slots.iter().enumerate() {
                     if states[i] == 0 {
-                        assert!(core::ptr::eq(unsafe { hive.get(ptr) }.unwrap(), ptr));
+                        assert!(core::ptr::eq(hive.get(ptr).unwrap(), ptr));
                     }
                 }
                 let refill: Vec<_> = (hive.len()..hive.capacity())

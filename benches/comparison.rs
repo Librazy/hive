@@ -443,7 +443,7 @@ fn bench_iterator_jumps(c: &mut Criterion) {
         let jump = h.len() * 2 / 3;
         let start = slots[N / 3];
         // Reuse the same live pointer to measure distance with a warm lookup hint.
-        assert!(unsafe { h.get(start) }.is_some());
+        assert!(h.get(start).is_some());
         group.bench_function(BenchmarkId::new("nth", layout), |b| {
             b.iter(|| black_box(&h).iter().nth(black_box(jump)).copied());
         });
@@ -451,10 +451,10 @@ fn bench_iterator_jumps(c: &mut Criterion) {
             b.iter(|| black_box(&h).iter().nth_back(black_box(jump)).copied());
         });
         group.bench_function(BenchmarkId::new("iter_from", layout), |b| {
-            b.iter(|| unsafe { black_box(&h).iter_from(black_box(start)).unwrap().len() });
+            b.iter(|| black_box(&h).iter_from(black_box(start)).unwrap().len());
         });
         group.bench_function(BenchmarkId::new("iter_mut_from", layout), |b| {
-            b.iter(|| unsafe {
+            b.iter(|| {
                 black_box(&mut h)
                     .iter_mut_from(black_box(start))
                     .unwrap()

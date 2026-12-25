@@ -299,13 +299,13 @@ fn clear_reuses_fragmented_blocks_and_existing_reserves() {
     let ptrs: Vec<_> = (0..11u8).map(|i| hive.insert(i)).collect();
     hive.retain(|v| !matches!(*v, 0 | 2 | 4 | 5 | 9));
     // Leave the lookup hint pointing into the middle of the active chain.
-    assert_eq!(unsafe { hive.get(ptrs[6]) }, Some(&6));
+    assert_eq!(hive.get(ptrs[6]), Some(&6));
     hive.clear();
     hive.clear();
     assert_eq!(hive.capacity(), 20);
     assert!(hive.iter().next().is_none());
     for ptr in ptrs {
-        assert!(unsafe { hive.get(ptr) }.is_none());
+        assert!(hive.get(ptr).is_none());
     }
 
     // Exercise both insertion paths that promote reserved groups.
