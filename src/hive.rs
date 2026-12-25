@@ -802,11 +802,31 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
     }
 
+    fn reserve_group(&mut self, cap: u16) {
+        let group = Group::allocate(cap, None, self.allocator.clone());
+        self.capacity += cap as usize;
+        // SAFETY: This fresh group is empty and exclusively owned.
+        unsafe { (*group.as_ptr()).next = self.reserved_groups };
+        self.reserved_groups = Some(group);
+    }
+
+    fn compact_capacity(&self, limits: BlockCapacityLimits) -> usize {
+        let groups = self.len.div_ceil(limits.max as usize);
+        self.len.max(groups * limits.min as usize)
+    }
+
     fn compact_to_limits(&mut self, limits: BlockCapacityLimits) {
         let mut temp = Self::new_in(self.allocator.clone());
         temp.min_block_capacity = limits.min;
         temp.max_block_capacity = limits.max;
-        temp.reserve(self.len);
+        // Leave at least the minimum for each remaining group. Rounding
+        // just the last group up would waste slots in earlier groups.
+        let mut remaining = self.compact_capacity(limits);
+        for later in (0..self.len.div_ceil(limits.max as usize)).rev() {
+            let cap = (remaining - later * limits.min as usize).min(limits.max as usize);
+            temp.reserve_group(cap as u16);
+            remaining -= cap;
+        }
 
         unsafe {
             let mut cur = self.begin;
@@ -1850,14 +1870,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 .max(self.len)
                 .min(self.max_block_capacity as usize)
                 .max(self.min_block_capacity as usize) as u16;
-            let group = Group::allocate(cap, None, self.allocator.clone());
-            self.capacity += cap as usize;
-            unsafe {
-                let gp = group.as_ptr();
-                (*gp).active_count = 0;
-                (*gp).next = self.reserved_groups;
-            }
-            self.reserved_groups = Some(group);
+            self.reserve_group(cap);
             remaining = remaining.saturating_sub(cap as usize);
         }
         if self.len == 0 && self.head.is_none() {
@@ -1882,11 +1895,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// Shrinks the hive to use only the minimum capacity needed for its current
     /// elements.
     ///
-    /// Reserved groups are deallocated first. If all live groups already fit
-    /// the current block capacity limits, live elements are not moved and
-    /// existing element pointers remain valid. Otherwise, elements are compacted
-    /// into new groups that match the current block capacity limits, which
-    /// invalidates all existing element pointers. This is an O(n) operation.
+    /// If live groups can use fewer slots under the current limits, this
+    /// moves all elements and invalidates their pointers. Otherwise only
+    /// empty groups are freed. Use [`trim_capacity`](Self::trim_capacity)
+    /// to preserve all live pointers. This is an O(n) operation.
     pub fn shrink_to_fit(&mut self) {
         if self.capacity == self.len {
             return;
@@ -1896,10 +1908,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             return;
         }
 
+        self.trim_capacity();
         let limits = self.block_capacity_limits();
-        if self.groups_fit_limits(limits) {
-            self.trim_capacity();
-        } else {
+        if self.capacity > self.compact_capacity(limits) {
             self.compact_to_limits(limits);
         }
     }
