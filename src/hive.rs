@@ -1801,7 +1801,10 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
         let mut remaining = needed - self.capacity;
         while remaining > 0 {
+            // Match insertion growth for small batches. Using the live
+            // length keeps the last block of an initial reservation small.
             let cap = remaining
+                .max(self.len)
                 .min(self.max_block_capacity as usize)
                 .max(self.min_block_capacity as usize) as u16;
             let group = Group::allocate(cap, None, self.allocator.clone());
