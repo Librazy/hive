@@ -99,16 +99,25 @@ cargo +nightly test --features allocator_api
 ## Benchmarks
 
 ```sh
-cargo bench --features benchmarks --bench comparison
+cargo bench -p hive-benches --bench comparison
 ```
 
 Benchmarks compare `Hive` against `Vec`, `VecDeque`, and `LinkedList`.
+The unpublished `hive-benches` package keeps benchmark dependencies out of
+the library. Add `--features pin-init` to include in-place initializers.
+
+For Gungraun on x86-64 Linux with LLD, use the following command if
+Valgrind needs a single read-only segment for symbol resolution:
+
+```sh
+RUSTFLAGS="-Clink-arg=-Wl,--no-rosegment" cargo bench -p hive-benches --bench gungraun_comparison
+```
 
 ## Development
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets --features benchmarks -- -D warnings
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test
 ```
 
