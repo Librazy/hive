@@ -40,12 +40,10 @@ for i in 0..1_000 {
     hive.insert(i);
 }
 
-// stable raw pointers
-unsafe {
-    assert_eq!(*a, 10);
-    assert_eq!(*b, 20);
-    assert_eq!(*c, 30);
-}
+// Safe address lookup borrows the current occupant from the hive.
+assert_eq!(hive.get(a), Some(&10));
+assert_eq!(hive.get(b), Some(&20));
+assert_eq!(hive.get(c), Some(&30));
 
 // erasure by raw pointer reuses the slot
 unsafe { hive.erase(b); }
@@ -62,15 +60,25 @@ See the [examples](./examples/) directory for more complete usage, including an 
 - **Bidirectional iteration** — `iter`, `iter_mut`, and `IntoIterator`.
 - **Iterator jumps** — `nth` and `nth_back` skip whole blocks using live counts. Consuming iterators drop skipped values in order when `T` needs destruction.
 - **In-place construction** — `insert_with_uninit` and `insert_with_uninit_mut` using `MaybeUninit`.
-- **Erased-slot reuse** — pointers to erased elements become pointers to newly inserted elements.
+- **Erased-slot reuse** — an old address can select a replacement. Erased pointers must not be dereferenced.
 - **Bulk operations** — `insert_many`, `assign`, `assign_from_iter`, `Extend`, `FromIterator`.
 - **Stable sorting** — `sort` and `sort_by` keep occupied slot addresses stable while rearranging their values. A `sort_by` comparator should access elements through its arguments, which may refer to temporary scratch storage.
 - **Retain and deduplicate** — `retain`, `unique`, `unique_by`.
 - **Group splice** — `splice` transfers compatible source blocks without moving elements.
 - **Capacity management** — `reserve`, `trim_capacity`, `trim_capacity_to`, `shrink_to_fit`.
 - **Block limits** — configure minimum and maximum block sizes via `BlockCapacityLimits`; reshape at runtime.
-- **Unsafe pointer helpers** — `get`, `get_mut`, `iter_from`, `iter_mut_from` for navigating from a raw pointer.
+- **Checked address lookup** — `get`, `get_mut`, `iter_from` and `iter_mut_from` accept arbitrary raw pointers and return `None` on a miss.
 - **`no_std` compatible** — with `default-features = false`.
+
+## Looking up an address from FFI
+
+Given a valid borrow of the hive, pass the foreign pointer directly to
+`hive.get(ptr)`. Use the returned reference to access the value. Hive checks
+the address against occupied slots without dereferencing the incoming pointer.
+
+A match identifies the current occupant. If you need to authenticate a handle
+or detect replacement after slot reuse, check an independent ID or generation.
+Foreign code must respect the hive borrow and avoid conflicting access.
 
 ## Crate Features
 

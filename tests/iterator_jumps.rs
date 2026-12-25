@@ -38,14 +38,14 @@ fn jumps_and_suffix_lengths_match_slice_iterators() {
     check_jumps(&mut h, &expected);
     for (i, &value) in expected.iter().enumerate() {
         let p = pointers[value as usize];
-        let mut iter = unsafe { h.iter_from(p) }.unwrap();
+        let mut iter = h.iter_from(p).unwrap();
         let mut reference = expected[i..].iter();
         assert_eq!(iter.len(), reference.len());
         assert_eq!(iter.nth(6), reference.nth(6));
         assert_eq!(iter.nth_back(3), reference.nth_back(3));
         assert!(iter.eq(reference));
 
-        let mut iter = unsafe { h.iter_mut_from(p) }.unwrap();
+        let mut iter = h.iter_mut_from(p).unwrap();
         assert_eq!(iter.len(), expected.len() - i);
         assert_eq!(iter.nth_back(iter.len() - 1).map(|v| *v), Some(value));
         assert_eq!(iter.next(), None);
@@ -68,7 +68,7 @@ fn mutable_jumps_across_spliced_blocks_yield_disjoint_slots() {
     other.extend(9..35);
     h.splice(&mut other).unwrap();
 
-    let mut iter = unsafe { h.iter_mut_from(start) }.unwrap();
+    let mut iter = h.iter_mut_from(start).unwrap();
     assert_eq!(iter.len(), 35);
     let first = iter.next().unwrap();
     let last = iter.next_back().unwrap();

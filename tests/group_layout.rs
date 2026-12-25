@@ -15,7 +15,7 @@ fn recycled_prefix_is_clean_after_reserve_growth() {
         }
         // These addresses belong to the old group, past its new logical end.
         for &slot in &old[2..] {
-            assert!(unsafe { hive.get(slot) }.is_none());
+            assert!(hive.get(slot).is_none());
         }
         hive.extend((10..16).map(T::from));
         assert_eq!(hive.capacity(), 16);
@@ -60,10 +60,10 @@ fn spliced_partial_tails_keep_their_own_boundaries() {
         let expected: Vec<_> = (10 + i as u32..24)
             .filter(|x| !matches!(x, 12 | 21 | 23))
             .collect();
-        let suffix = unsafe { dst.iter_from(slots[i]) }.unwrap();
+        let suffix = dst.iter_from(slots[i]).unwrap();
         assert_eq!(suffix.len(), expected.len());
         assert!(suffix.eq(expected.iter()));
-        let suffix = unsafe { dst.iter_mut_from(slots[i]) }.unwrap();
+        let suffix = dst.iter_mut_from(slots[i]).unwrap();
         assert!(suffix.rev().map(|v| *v).eq(expected.into_iter().rev()));
     }
     dst.retain(|&x| x < 10);
@@ -82,7 +82,7 @@ fn mixed_ends_keep_distinct_writable_slots_with_padding() {
         // The lookup address comes from a shared reference. The mutable
         // cursor must take its provenance from the group's allocation.
         let start = hive.iter().next().unwrap() as *const _;
-        let mut iter = unsafe { hive.iter_mut_from(start) }.unwrap();
+        let mut iter = hive.iter_mut_from(start).unwrap();
         let mut refs = Vec::new();
         while let Some(x) = iter.next() {
             refs.push(x);
