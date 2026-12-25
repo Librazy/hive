@@ -303,8 +303,16 @@ dependencies = [
 name = "hive"
 version = "0.1.0"
 dependencies = [
+ "pin-init",
+]
+
+[[package]]
+name = "hive-benches"
+version = "0.0.0"
+dependencies = [
  "criterion",
  "gungraun",
+ "hive",
  "pin-init",
 ]
 

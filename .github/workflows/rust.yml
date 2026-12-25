@@ -43,15 +43,15 @@ jobs:
           - name: all features
             features: --all-features
           - name: std
-            features: --features std,benchmarks
+            features: --features std
           - name: no-std
-            features: --no-default-features --features benchmarks
+            features: --no-default-features
           - name: no-std + pin-init
-            features: --no-default-features --features pin-init,benchmarks
+            features: --no-default-features --features pin-init
     steps:
     - uses: actions/checkout@v4
     - name: Clippy (${{ matrix.name }})
-      run: cargo clippy --all-targets ${{ matrix.features }} -- -D warnings
+      run: cargo clippy --workspace --all-targets ${{ matrix.features }} -- -D warnings
 
   quality:
     runs-on: ubuntu-latest

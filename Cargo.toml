@@ -1,4 +1,10 @@
+[workspace]
+members = ["benches"]
+default-members = ["."]
+resolver = "2"
+
 [package]
+autobenches = false
 name = "hive"
 version = "0.1.0"
 edition = "2021"
@@ -10,25 +16,9 @@ default = ["std"]
 std = []
 allocator_api = ["pin-init?/alloc"]
 pin-init = ["dep:pin-init", "pin-init/alloc_pin_with"]
-# Keeps benchmark-only dependencies out of normal and Miri test builds.
-benchmarks = ["dep:criterion", "dep:gungraun"]
 
 [dependencies]
 pin-init = { version = "0.2", default-features = false, optional = true }
-criterion = { version = "0.8.2", features = ["html_reports"], optional = true }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-gungraun = { version = "0.19.0", optional = true }
 
 [profile.bench]
 debug = true
-
-[[bench]]
-name = "comparison"
-harness = false
-required-features = ["benchmarks"]
-
-[[bench]]
-name = "gungraun_comparison"
-harness = false
-required-features = ["benchmarks"]
