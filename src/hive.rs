@@ -781,7 +781,12 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             let mut cur = self.begin;
             let count = self.len;
             for i in 0..count {
-                temp.insert_raw(cur.element.read());
+                // The destination was fully reserved before transferring ownership.
+                // Move between disjoint slots without a T-sized stack temporary.
+                // The old groups are freed without dropping the moved values.
+                temp.insert_with_uninit(|slot| {
+                    core::ptr::copy_nonoverlapping(cur.element, slot.as_mut_ptr(), 1);
+                });
                 if i + 1 < count {
                     cur = cur.advance_forward();
                 }
