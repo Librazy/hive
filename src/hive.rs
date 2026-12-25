@@ -1847,7 +1847,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
         if self.len == 0 {
             self.trim_capacity();
-            self.deallocate_empty_head();
             return;
         }
 
@@ -1880,9 +1879,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             self.deallocate_reserved_outside_limits(limits);
             if self.len == 0 {
                 self.trim_capacity();
-                if !self.groups_fit_limits(limits) {
-                    self.deallocate_empty_head();
-                }
             }
             self.min_block_capacity = limits.min;
             self.max_block_capacity = limits.max;
@@ -1897,54 +1893,29 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// This does not affect live elements or compact them. The hive can still
     /// grow afterward.
     pub fn trim_capacity(&mut self) {
-        self.lookup_hint.set(None);
-        unsafe {
-            while let Some(group) = self.reserved_groups {
-                let gp = group.as_ptr();
-                self.reserved_groups = (*gp).next;
-                self.capacity = self.capacity.saturating_sub((*gp).capacity as usize);
-                Group::deallocate_group(group);
-            }
-        }
+        self.trim_capacity_to(0);
     }
 
-    /// Deallocates reserved groups until total capacity drops to
-    /// `retain_capacity` or can no longer be reduced without affecting live
-    /// elements.
+    /// Releases whole empty groups until capacity is at most
+    /// `retain_capacity` or only groups with live elements remain.
     ///
-    /// Live element capacity is never touched. If there are enough reserved
-    /// groups, total capacity is reduced to the given target; otherwise, all
-    /// reserved groups are freed and capacity is left at the live-group total.
+    /// Capacity can fall below the target because groups cannot be split.
+    /// This never moves live elements.
     pub fn trim_capacity_to(&mut self, retain_capacity: usize) {
-        self.lookup_hint.set(None);
-        if self.capacity <= retain_capacity {
-            return;
-        }
-
-        let mut current = self.reserved_groups;
-        let mut previous: Option<NonNull<Group<T, A>>> = None;
-
-        while let Some(group) = current {
-            if self.capacity <= retain_capacity {
-                break;
-            }
-
-            unsafe {
-                let gp = group.as_ptr();
-                let next = (*gp).next;
-                let group_capacity = (*gp).capacity as usize;
-                if self.capacity.saturating_sub(group_capacity) >= retain_capacity {
-                    if let Some(prev) = previous {
-                        (*prev.as_ptr()).next = next;
-                    } else {
-                        self.reserved_groups = next;
-                    }
-                    self.capacity -= group_capacity;
-                    Group::deallocate_group(group);
-                } else {
-                    previous = Some(group);
+        while self.capacity > retain_capacity {
+            let Some(group) = self.reserved_groups else {
+                // The first reservation installs one empty active group.
+                if self.is_empty() {
+                    self.deallocate_empty_head();
                 }
-                current = next;
+                break;
+            };
+            // SAFETY: Unlink the empty group before freeing it, including
+            // when the group's allocator panics on drop.
+            unsafe {
+                self.reserved_groups = group.as_ref().next;
+                self.capacity -= group.as_ref().capacity as usize;
+                Group::deallocate_group(group);
             }
         }
     }

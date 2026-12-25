@@ -465,7 +465,8 @@ fn group_removal_keeps_hives_valid_when_allocator_drop_panics() {
     assert!(catch_unwind(AssertUnwindSafe(|| hive.trim_capacity())).is_err());
     assert_eq!(hive.capacity(), 6);
     hive.trim_capacity();
-    assert_eq!(hive.capacity(), 3);
+    assert_eq!(hive.capacity(), 0);
+    hive.reserve(3);
 
     allocator.panic_on_drop.store(true, Ordering::SeqCst);
     assert!(catch_unwind(AssertUnwindSafe(|| hive.shrink_to_fit())).is_err());
