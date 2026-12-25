@@ -646,6 +646,32 @@ fn test_block_capacity_limit_apis() {
 }
 
 #[test]
+fn reserve_rejects_impossible_counts_before_allocating() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::{alloc::Layout, ptr::NonNull};
+
+    // Bound the test even if reserve regresses to allocating in a loop.
+    #[derive(Clone)]
+    struct Reject<'a>(&'a Cell<usize>);
+    unsafe impl Allocator for Reject<'_> {
+        fn allocate(&self, _: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            self.0.set(self.0.get() + 1);
+            Err(AllocError)
+        }
+        unsafe fn deallocate(&self, _: NonNull<u8>, _: Layout) {
+            unreachable!()
+        }
+    }
+    let calls = Cell::new(0);
+    let mut hive = Hive::<u64, _>::new_in(Reject(&calls));
+    for n in [usize::MAX, hive.max_size() + 1] {
+        assert!(catch_unwind(AssertUnwindSafe(|| hive.reserve(n))).is_err());
+        assert_eq!(hive.capacity(), 0);
+    }
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
 fn test_max_size_and_allocator_access() {
     let h: Hive<i32> = Hive::new();
     assert!(h.max_size() > 0);
