@@ -48,7 +48,7 @@ fn compile_probe(
     probe: &str,
 ) -> Option<Output> {
     let code = format!("#![no_std]\n{feature}\n{probe}");
-    fs::write(source, code).expect("failed to write traversal probe");
+    fs::write(source, code).expect("failed to write compiler probe");
     compiler.output().ok()
 }
 
@@ -119,8 +119,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(hive_optimized_traversal)");
     println!("cargo:rustc-check-cfg=cfg(hive_try_trait_v2)");
 
-    // Cargo applies its own -Zallow-features restriction independently of this probe.
-    if env::var_os("HIVE_DISABLE_OPTIMIZED_TRAVERSAL").as_deref() == Some(OsStr::new("1")) {
+    println!("cargo:rustc-check-cfg=cfg(hive_allocator_gate)");
+    let allocator_api = env::var_os("CARGO_FEATURE_ALLOCATOR_API").is_some();
+    let disable_traversal =
+        env::var_os("HIVE_DISABLE_OPTIMIZED_TRAVERSAL").as_deref() == Some(OsStr::new("1"));
+    if disable_traversal && !allocator_api {
         return;
     }
 
@@ -154,6 +157,21 @@ fn main() {
         ungated = compile_probe(&mut compiler, &source, "", TRAVERSAL_PROBE);
     }
 
+    // Rust 1.100 stabilized the allocator subset used by Hive. Test the
+    // actual imports so older nightlies can still enable the original gate.
+    if allocator_api {
+        let probe = "extern crate alloc; pub use alloc::alloc::{Allocator, AllocError, Global};";
+        if !compile_probe(&mut compiler, &source, "", probe)
+            .is_some_and(|output| output.status.success())
+        {
+            println!("cargo:rustc-cfg=hive_allocator_gate");
+        }
+    }
+    if disable_traversal {
+        return;
+    }
+
+    // Cargo applies its own -Zallow-features restriction independently of this probe.
     if !ungated.is_some_and(|output| output.status.success()) {
         let gated = compile_probe(&mut compiler, &source, TRAVERSAL_FEATURE, TRAVERSAL_PROBE);
         if !gated.is_some_and(|output| output.status.success()) {

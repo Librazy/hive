@@ -1,4 +1,4 @@
-#![cfg_attr(feature = "allocator_api", feature(allocator_api))]
+#![cfg_attr(hive_allocator_gate, feature(allocator_api))]
 
 use hive::allocator::{AllocError, Allocator, Global};
 #[cfg(feature = "std")]

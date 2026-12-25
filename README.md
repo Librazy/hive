@@ -77,11 +77,11 @@ See the [examples](./examples/) directory for more complete usage, including an 
 | Feature | Default | Description |
 |---|---|---|
 | `std` | Yes | Enables `std` support (disabling gives `no_std` + `alloc`) |
-| `allocator_api` | No | Unlocks custom allocator support (nightly-only) |
+| `allocator_api` | No | Unlocks custom allocator support (Rust 1.100+ or nightly) |
 | `pin-init` | No | Enables in-place initialization for `Unpin` values in `Hive` and pinned guards in `Pool` and `SyncPool` |
 
 Default builds use the crate's stable-compatible global allocator shim. Enable
-`allocator_api` only when you need Rust's nightly `Allocator` trait and custom
+`allocator_api` only when you need Rust's `Allocator` trait and custom
 allocator constructors:
 
 ```sh
@@ -112,7 +112,7 @@ cargo clippy --all-targets --features benchmarks -- -D warnings
 cargo test
 ```
 
-Use nightly for feature combinations that include `allocator_api`:
+Use Rust 1.100+ or nightly for feature combinations that include `allocator_api`:
 
 ```sh
 cargo +nightly clippy --all-targets --all-features -- -D warnings

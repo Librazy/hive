@@ -3,7 +3,7 @@
 //! Hive needs to allocate memory for groups (blocks) and element storage. This
 //! module abstracts over two allocation strategies:
 //!
-//! 1. **With `allocator_api`** (nightly): re-exports [`core::alloc::Allocator`]
+//! 1. **With `allocator_api`** (Rust 1.100+ or nightly): re-exports [`core::alloc::Allocator`]
 //!    and [`alloc::alloc::Global`] directly, enabling custom allocators.
 //!
 //! 2. **Without `allocator_api`** (stable-compatible polyfill): provides a
@@ -24,7 +24,7 @@ mod polyfill {
     use core::alloc::Layout;
     use core::ptr::NonNull;
 
-    /// Minimal trait mirroring the nightly `core::alloc::Allocator`.
+    /// Minimal trait mirroring the `core::alloc::Allocator`.
     ///
     /// Required methods are `allocate` (returns `NonNull<[u8]>` or
     /// [`AllocError`]) and `deallocate`.
@@ -51,7 +51,7 @@ mod polyfill {
     }
 
     /// The error type for failed allocations.
-    /// Mirrors `core::alloc::AllocError`, which is not yet stabilized.
+    /// Mirrors `core::alloc::AllocError`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct AllocError;
 

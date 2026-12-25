@@ -42,13 +42,13 @@
 //! | Feature | Default | Description |
 //! |---|---|---|
 //! | `std` | Yes | Enables `std` support (disabling gives `no_std` + `alloc`) |
-//! | `allocator_api` | No | Unlocks custom allocator support via nightly `Allocator` trait |
+//! | `allocator_api` | No | Unlocks custom allocator support via the `Allocator` trait |
 //! | `pin-init` | No | Enables in-place initialization for `Unpin` values in `Hive` and pinned pool guards |
 //!
 //! # Toolchain support
 //!
 //! Default builds work on stable Rust. The `allocator_api` feature requires
-//! nightly for custom allocator support. Hive uses block-wise traversal for
+//! Rust 1.100+ or nightly for custom allocator support. Hive uses block-wise traversal for
 //! `Iterator::fold` and `Iterator::for_each` on stable Rust. It also specializes
 //! `Iterator::try_fold` and `Iterator::try_for_each` when the compiler supports
 //! overriding `try_fold` with the `Try` trait.
@@ -68,7 +68,7 @@
     doc = "Enable the `std` feature to use the thread-safe `SyncPool<T>` with `SyncPooled` guards."
 )]
 #![no_std]
-#![cfg_attr(feature = "allocator_api", feature(allocator_api))]
+#![cfg_attr(hive_allocator_gate, feature(allocator_api))]
 // The traversal probe uses rustc flags, while Rustdoc receives its own flags.
 #![cfg_attr(all(hive_try_trait_v2, not(doc)), feature(try_trait_v2))]
 
