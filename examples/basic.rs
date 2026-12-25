@@ -1,6 +1,6 @@
 //! Demonstrates the key features of the `hive` container.
 //!
-//! Run with: `cargo +nightly run --example basic`
+//! Run with: `cargo run --example basic`
 
 use hive::Hive;
 

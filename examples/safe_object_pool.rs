@@ -4,19 +4,19 @@
 //! `cargo run --example safe_object_pool`
 //!
 //! Run with the example custom allocator:
-//! `cargo run --example safe_object_pool --features safe_object_pool_custom_allocator`
+//! `cargo +nightly run --example safe_object_pool --features allocator_api`
 
 #![cfg_attr(hive_allocator_gate, feature(allocator_api))]
 
 use hive::Pool;
 
-#[cfg(feature = "safe_object_pool_custom_allocator")]
+#[cfg(feature = "allocator_api")]
 use hive::allocator::{AllocError, Allocator};
-#[cfg(feature = "safe_object_pool_custom_allocator")]
+#[cfg(feature = "allocator_api")]
 use std::alloc::{alloc, dealloc};
-#[cfg(feature = "safe_object_pool_custom_allocator")]
+#[cfg(feature = "allocator_api")]
 use std::cell::Cell;
-#[cfg(feature = "safe_object_pool_custom_allocator")]
+#[cfg(feature = "allocator_api")]
 use std::rc::Rc;
 
 #[derive(Debug)]
@@ -44,14 +44,14 @@ impl Connection {
     }
 }
 
-#[cfg(feature = "safe_object_pool_custom_allocator")]
+#[cfg(feature = "allocator_api")]
 #[derive(Clone, Default)]
 struct AllocStats {
     allocations: Rc<Cell<usize>>,
     deallocations: Rc<Cell<usize>>,
 }
 
-#[cfg(feature = "safe_object_pool_custom_allocator")]
+#[cfg(feature = "allocator_api")]
 impl AllocStats {
     fn allocations(&self) -> usize {
         self.allocations.get()
@@ -62,13 +62,13 @@ impl AllocStats {
     }
 }
 
-#[cfg(feature = "safe_object_pool_custom_allocator")]
+#[cfg(feature = "allocator_api")]
 #[derive(Clone)]
 struct CountingAllocator {
     stats: AllocStats,
 }
 
-#[cfg(feature = "safe_object_pool_custom_allocator")]
+#[cfg(feature = "allocator_api")]
 unsafe impl Allocator for CountingAllocator {
     fn allocate(&self, layout: std::alloc::Layout) -> Result<std::ptr::NonNull<[u8]>, AllocError> {
         if layout.size() == 0 {
@@ -90,7 +90,7 @@ unsafe impl Allocator for CountingAllocator {
     }
 }
 
-#[cfg(feature = "safe_object_pool_custom_allocator")]
+#[cfg(feature = "allocator_api")]
 fn make_pool(capacity: usize) -> (Pool<Connection, CountingAllocator>, AllocStats) {
     let stats = AllocStats::default();
     let allocator = CountingAllocator {
@@ -100,7 +100,7 @@ fn make_pool(capacity: usize) -> (Pool<Connection, CountingAllocator>, AllocStat
     (Pool::with_capacity_in(capacity, allocator), stats)
 }
 
-#[cfg(not(feature = "safe_object_pool_custom_allocator"))]
+#[cfg(not(feature = "allocator_api"))]
 fn make_pool(capacity: usize) -> Pool<Connection> {
     Pool::with_capacity(capacity)
 }
@@ -108,10 +108,10 @@ fn make_pool(capacity: usize) -> Pool<Connection> {
 fn main() {
     println!("=== Safe Pool Demo ===\n");
 
-    #[cfg(feature = "safe_object_pool_custom_allocator")]
+    #[cfg(feature = "allocator_api")]
     let (pool, stats) = make_pool(4);
 
-    #[cfg(not(feature = "safe_object_pool_custom_allocator"))]
+    #[cfg(not(feature = "allocator_api"))]
     let pool = make_pool(4);
 
     let mut frontend = pool.insert(Connection::new(1));
@@ -140,7 +140,7 @@ fn main() {
     drop(replacement);
     println!("after all guards drop: {}", pool.len());
 
-    #[cfg(feature = "safe_object_pool_custom_allocator")]
+    #[cfg(feature = "allocator_api")]
     {
         drop(pool);
         println!(
