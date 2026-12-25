@@ -40,6 +40,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: all features
+            features: --all-features
           - name: std
             features: --features std,benchmarks
           - name: no-std
@@ -50,6 +52,16 @@ jobs:
     - uses: actions/checkout@v4
     - name: Clippy (${{ matrix.name }})
       run: cargo clippy --all-targets ${{ matrix.features }} -- -D warnings
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - run: cargo fmt --check
+    - run: cargo doc --no-deps --all-features
+      env:
+        RUSTDOCFLAGS: -D warnings
+    - run: cargo +stable test --locked --all-features
 
   test:
     name: Tests (${{ matrix.name }})
