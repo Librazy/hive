@@ -1837,7 +1837,7 @@ fn test_shrink_to_fit_reduces_capacity() {
 
 #[test]
 fn test_shrink_to_fit_trims_reserved_without_moving_live_elements() {
-    let mut h = Hive::try_new(BlockCapacityLimits::new(8, 32)).unwrap();
+    let mut h = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
     let ptrs: Vec<*const i32> = (0..40).map(|i| h.insert(i)).collect();
     let live_capacity = h.capacity();
     h.reserve(100);
