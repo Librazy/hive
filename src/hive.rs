@@ -37,6 +37,9 @@ use crate::iter::{drop_elements_and_groups, IntoIter, Iter, IterMut};
 use crate::skipfield::Cursor;
 
 const DEFAULT_MAX_BLOCK_CAPACITY: u16 = 8192;
+// Aim for at most 4 MiB of payload, retaining the usual eight-slot floor
+// for very large elements when the platform layout allows it.
+const DEFAULT_BLOCK_BYTES: usize = 4 * 1024 * 1024;
 const HARD_MIN_BLOCK_CAPACITY: u16 = 3;
 
 /// Constraints on the size of internal memory blocks (groups).
@@ -45,7 +48,7 @@ const HARD_MIN_BLOCK_CAPACITY: u16 = 3;
 /// `max` (inclusive). The limits affect memory usage and allocation granularity.
 ///
 /// Default limits are type-dependent. The hard lower bound is 3, and the upper
-/// bound is determined by the skipfield index width for `T`.
+/// bound depends on the skipfield index width and allocation layout for `T`.
 ///
 /// Pass custom limits to [`Hive::try_new`] or [`Hive::try_new_in`].
 ///
@@ -168,7 +171,14 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// Default block capacity limits are used. To customize limits,
     /// use [`try_new_in`](Hive::try_new_in).
+    ///
+    /// # Panics
+    /// Panics if even a three-slot block cannot fit in a valid allocation.
     pub fn new_in(allocator: A) -> Self {
+        assert!(
+            Self::hard_max_block_capacity() >= HARD_MIN_BLOCK_CAPACITY,
+            "hive: element too large for minimum block"
+        );
         Self {
             head: None,
             tail: None,
@@ -249,12 +259,12 @@ impl<T, A: Allocator> Hive<T, A> {
     pub fn capacity(&self) -> usize {
         self.capacity
     }
-    /// Returns the maximum possible element count for this hive.
+    /// Returns the conservative element limit used by [`reserve`](Hive::reserve).
     ///
-    /// This is `usize::MAX / slot_size` and is effectively unbounded for
-    /// practical element sizes.
+    /// Counts the slot stride and its skipfield entry against an
+    /// `isize::MAX` byte budget. Actual allocations can fail earlier.
     pub fn max_size(&self) -> usize {
-        usize::MAX / Group::<T, A>::SLOT_SIZE
+        isize::MAX as usize / (Group::<T, A>::SLOT_SIZE + Group::<T, A>::index_size())
     }
     /// Returns the current block capacity limits.
     pub fn block_capacity_limits(&self) -> BlockCapacityLimits {
@@ -272,17 +282,26 @@ impl<T, A: Allocator> Hive<T, A> {
     /// Returns the hard bounds for block capacity limits.
     ///
     /// Minimum is 3 (required for the skipfield algorithm). Maximum depends on
-    /// the skipfield index width selected for `T`.
+    /// the skipfield index width and allocation layout. A maximum below
+    /// the minimum means this element type cannot be stored.
     pub fn block_capacity_hard_limits() -> BlockCapacityLimits {
         BlockCapacityLimits::new(HARD_MIN_BLOCK_CAPACITY, Self::hard_max_block_capacity())
     }
 
     fn hard_max_block_capacity() -> u16 {
-        Group::<T, A>::none_index()
+        // Layout rounds the total size up to alignment. Reserve one
+        // extra index for the sentinel following the skipfield.
+        let bytes = (isize::MAX as usize) & !(Group::<T, A>::allocation_align() - 1);
+        let index = Group::<T, A>::index_size();
+        let slots = (bytes - index) / (Group::<T, A>::SLOT_SIZE + index);
+        slots.min(Group::<T, A>::none_index() as usize) as u16
     }
 
     fn default_max_block_capacity() -> u16 {
-        DEFAULT_MAX_BLOCK_CAPACITY.min(Self::hard_max_block_capacity())
+        let slots = DEFAULT_BLOCK_BYTES / Group::<T, A>::SLOT_SIZE;
+        slots
+            .clamp(8, DEFAULT_MAX_BLOCK_CAPACITY as usize)
+            .min(Self::hard_max_block_capacity() as usize) as u16
     }
 
     fn default_min_block_capacity() -> u16 {
@@ -1790,6 +1809,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// are allocated up to `max_block_capacity` per group and placed on the
     /// reserved list.
     ///
+    /// # Panics
+    /// Panics before allocation if the requested length exceeds [`max_size`](Self::max_size).
+    ///
     /// # Examples
     ///
     /// ```
@@ -1800,7 +1822,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// assert!(hive.capacity() >= 1000);
     /// ```
     pub fn reserve(&mut self, additional: usize) {
-        let needed = self.len.saturating_add(additional);
+        let needed = self
+            .len
+            .checked_add(additional)
+            .filter(|&len| len <= self.max_size())
+            .expect("hive: capacity overflow");
         if needed <= self.capacity {
             return;
         }

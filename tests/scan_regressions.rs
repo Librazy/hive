@@ -361,10 +361,10 @@ fn head_and_tail_removal_drop_each_value_once() {
 
 #[cfg(target_pointer_width = "32")]
 #[test]
-#[should_panic(expected = "element allocation size overflow")]
 fn large_element_allocation_rejects_32_bit_overflow() {
-    let mut hive = Hive::<[u8; 65540]>::try_new(BlockCapacityLimits::new(65535, 65535)).unwrap();
-    hive.reserve(1);
+    let limits = BlockCapacityLimits::new(65535, 65535);
+    assert!(Hive::<[u8; 65540]>::try_new(limits).is_err());
+    assert!(Hive::<[u8; 1 << 30]>::try_new(BlockCapacityLimits::new(3, 3)).is_err());
 }
 
 #[test]
