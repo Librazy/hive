@@ -13,9 +13,6 @@ pin-init = ["dep:pin-init", "pin-init/alloc_pin_with"]
 # Keeps benchmark-only dependencies out of normal and Miri test builds.
 benchmarks = ["dep:criterion", "dep:gungraun"]
 
-# For examples/safe_object_pool.rs
-safe_object_pool_custom_allocator = ["allocator_api"]
-
 [dependencies]
 pin-init = { version = "0.2", default-features = false, optional = true }
 criterion = { version = "0.8.2", features = ["html_reports"], optional = true }

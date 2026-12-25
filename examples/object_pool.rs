@@ -7,7 +7,7 @@
 //! - No per-element discriminant overhead (Vec<Option<T>> adds padding/discriminant)
 //! - Contiguous groups give good cache locality
 //!
-//! Run with: `cargo +nightly run --example object_pool`
+//! Run with: `cargo run --example object_pool`
 
 use hive::Hive;
 use std::time::Instant;
@@ -236,21 +236,20 @@ fn main() {
     println!();
     println!("--- Memory overhead ---");
     println!(
-        "Particle: {} bytes.  Hive slot: {} bytes.  Vec<Option>: {} bytes",
+        "Particle: {} bytes.  Option<Particle>: {} bytes",
         std::mem::size_of::<Particle>(),
-        Hive::<Particle>::new().capacity(), // just to show it compiles
         std::mem::size_of::<Option<Particle>>(),
     );
     println!(
         "Vec<Option<Particle>> wastes {} bytes per slot for discriminant + padding",
         std::mem::size_of::<Option<Particle>>() - std::mem::size_of::<Particle>(),
     );
-    println!("Hive stores free-list inline — zero per-slot overhead");
+    println!("Hive stores free-list links in vacant slots and tracks occupancy in a skipfield");
 
     println!();
     println!("--- When hive excels as a pool ---");
     println!("* Heavy insert/erase mix — no shifting, no index reclamation");
-    println!("* Stable handles needed (pointers never invalidate)");
+    println!("* Keep handles across insertions and erasures of other elements");
     println!("* Large structs where Option<> discriminant wastes cache space");
     println!("* Embedded / no_std — hive has no heap requirement beyond alloc");
 }
