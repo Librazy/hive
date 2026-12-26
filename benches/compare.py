@@ -109,13 +109,19 @@ def snapshot(directory, sha, files):
                       "--message-format=json-render-diagnostics", cwd=directory, env=env)
     binaries, compiler = build_outputs(messages)
     raw = output(binaries["allocations"], cwd=directory, env=env)
+    return binaries["operations"], parse_allocations(raw), compiler
+
+
+def parse_allocations(raw):
     measurements = {}
     for row in csv.DictReader(raw.splitlines()):
         name = row.pop("case")
+        if name in measurements:
+            raise ValueError(f"duplicate allocation case: {name}")
         measurements[name] = {key: int(value) for key, value in row.items()}
     if not measurements:
         raise ValueError("empty allocation report")
-    return binaries["operations"], measurements, compiler
+    return measurements
 
 
 def pin(cpu):
