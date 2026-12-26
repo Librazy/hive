@@ -11,11 +11,41 @@ import unittest
 from unittest.mock import patch
 
 from compare import (Compiler, build_environment, build_outputs, common_compiler, harness,
-                     output, per_operation, read_profiles, round_schedule, snapshot_parent,
-                     summarize)
+                     output, parse_allocations, per_operation, read_profiles, report,
+                     round_schedule, snapshot_parent, summarize)
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_allocation_executable_to_markdown(self):
+        raw = output("cargo", "run", "--quiet", "--locked", "-p", "hive-benches",
+                     "--bin", "allocations")
+        cases = parse_allocations(raw)
+        self.assertEqual(set(cases), {
+            "reverse_64", "reverse_128", "reverse_256", "reverse_512", "forward_512",
+            "retain_half", "read", "erase_insert", "mixed",
+        })
+        columns = {
+            "seed", "slots_per_group", "items", "operations", "live_after", "capacity_after",
+            "setup_allocs", "setup_frees", "setup_bytes", "setup_live", "hive_allocs",
+            "hive_frees", "hive_bytes", "hive_live", "scratch_allocs", "scratch_frees",
+            "scratch_bytes", "scratch_peak", "peak_live",
+        }
+        for name, row in cases.items():
+            self.assertEqual(set(row), columns, name)
+            self.assertGreater(row["operations"], 0, name)
+        # Use synthetic timings so this checks the report without timing gates.
+        rounds = [{side: dict.fromkeys(cases, 1.0) for side in ("base", "candidate", "control")}]
+        markdown = report(dict(
+            revisions={"base": "a", "candidate": "b"}, cpu="cpu", os="os", rounds=rounds,
+            rustc="rustc", target="target", harness_sha256="hash", rustflags={"base": []},
+            allocations={"base": cases, "candidate": cases}, simulated_callgrind_per_op={},
+            summary={name: summarize(rounds, name) for name in cases},
+        ))
+        for name, row in cases.items():
+            line, = [s for s in markdown.splitlines() if s.startswith(f"| {name} |")]
+            peak = row["scratch_peak"]
+            self.assertTrue(line.endswith(f"| {peak} → {peak} |"), line)
+
     def test_snapshot_parent_excludes_checkout_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp).resolve()

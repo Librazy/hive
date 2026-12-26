@@ -177,15 +177,16 @@ fn forwarded_and_global_requests_are_counted_once() {
 
 #[test]
 fn separates_setup_from_scratch_and_teardown() {
-    let (setup, m, _, _) = measure(Case::Read);
-    assert!(setup.live > 0);
-    assert_eq!(m.peak, setup.live);
-    assert_eq!(m.hive.allocs + m.scratch.allocs, 0);
-    assert_eq!(m.hive.frees + m.scratch.frees, 0);
-
-    let (setup, m, _, _) = measure(Case::Retain);
-    assert_eq!(m.hive.allocs, 0);
-    assert_eq!(m.scratch.allocs, m.scratch.frees);
-    assert_eq!(m.scratch.live, 0);
-    assert_eq!(m.peak, setup.live + m.scratch.peak);
+    for case in CASES {
+        let (setup, m, _, _) = measure(case);
+        assert!(setup.live > 0, "{case:?}");
+        assert_eq!(m.hive.allocs, 0, "{case:?}");
+        assert_eq!(m.hive.frees, 0, "{case:?}");
+        if case != Case::Retain {
+            assert_eq!(m.scratch.allocs, 0, "{case:?}");
+        }
+        assert_eq!(m.scratch.allocs, m.scratch.frees, "{case:?}");
+        assert_eq!(m.scratch.live, 0, "{case:?}");
+        assert_eq!(m.peak, setup.live + m.scratch.peak, "{case:?}");
+    }
 }
