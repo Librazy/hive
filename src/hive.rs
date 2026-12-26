@@ -26,6 +26,7 @@
 use crate::allocator::{Allocator, Global};
 use core::cell::Cell;
 use core::mem::{needs_drop, ManuallyDrop, MaybeUninit};
+use core::ops::ControlFlow;
 use core::ptr::NonNull;
 
 #[cfg(feature = "pin-init")]
@@ -34,7 +35,7 @@ use pin_init::{Init, PinUninit};
 use crate::free_list;
 use crate::group::Group;
 use crate::iter::{drop_elements_and_groups, IntoIter, Iter, IterMut};
-use crate::skipfield::Cursor;
+use crate::skipfield::{fold_skipfield, Cursor};
 
 const DEFAULT_MAX_BLOCK_CAPACITY: u16 = 8192;
 // Aim for at most 4 MiB of payload, retaining the usual eight-slot floor
@@ -1771,6 +1772,12 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             hive: self,
             dropped: 0,
         };
+        // For byte skipfields, mixed words were already slower at one hole in eight.
+        let word_scan_divisor = if Group::<T, A>::index_size() == 1 {
+            16
+        } else {
+            8
+        };
         let mut current = guard.hive.head;
         while let Some(group) = current {
             let g = group.as_ref();
@@ -1781,6 +1788,13 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                     guard.dropped += 1;
                     g.element_ptr_mut(index).drop_in_place();
                 }
+            } else if g.constructed - g.active_count <= g.constructed / word_scan_divisor {
+                let first = g.skipfield_at(0) as usize;
+                let _ = fold_skipfield(g, first, g.constructed as usize, true, (), |(), index| {
+                    guard.dropped += 1;
+                    g.element_ptr_mut(index as u16).drop_in_place();
+                    ControlFlow::<core::convert::Infallible>::Continue(())
+                });
             } else {
                 let mut index = 0;
                 for _ in 0..g.active_count {
