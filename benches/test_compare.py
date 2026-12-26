@@ -2,6 +2,7 @@
 
 from functools import partial
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,11 +10,45 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from compare import (Compiler, build_outputs, common_compiler, output, per_operation,
-                     read_profiles, round_schedule, summarize)
+from compare import (Compiler, build_environment, build_outputs, common_compiler, harness,
+                     output, per_operation, read_profiles, round_schedule, snapshot_parent,
+                     summarize)
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_snapshot_parent_excludes_checkout_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp).resolve()
+            checkout = parent / "checkout"
+            (checkout / ".cargo").mkdir(parents=True)
+            (checkout / ".cargo/config.toml").write_text(
+                '[build]\nrustflags = ["-Ctarget-cpu=native"]\n', encoding="utf-8")
+            with patch("compare.ROOT", checkout):
+                with patch("tempfile.gettempdir", return_value=tmp):
+                    self.assertEqual(snapshot_parent(), parent)
+                for path in (checkout, checkout / "target"):
+                    with patch("tempfile.gettempdir", return_value=str(path)):
+                        with self.assertRaisesRegex(ValueError, "outside the checkout"):
+                            snapshot_parent()
+
+    def test_record_build_overrides_only(self):
+        overrides = dict.fromkeys([
+            "HIVE_DISABLE_OPTIMIZED_TRAVERSAL", "HIVE_DISABLE_ALLOCATOR_EXT",
+            "HIVE_DISABLE_BENCH_ALLOCATOR_GATE", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER",
+            "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET",
+            "CARGO_PROFILE_BENCH_LTO", "CARGO_ENCODED_RUSTFLAGS",
+        ], "1")
+        with patch.dict(os.environ, dict(overrides, HIVE_TOKEN="private"), clear=True):
+            self.assertEqual(build_environment(), overrides)
+
+    def test_harness_normalizes_checkout_line_endings(self):
+        with patch.object(Path, "read_bytes", return_value=b"abc\n"):
+            lf = harness()
+        with patch.object(Path, "read_bytes", return_value=b"abc\r\n"):
+            self.assertEqual(harness(), lf)
+        self.assertEqual(lf["benches/build_probe.rs"], b"abc\n")
+
     def test_read_cargo_selected_compiler_target_and_flags(self):
         with tempfile.TemporaryDirectory() as tmp:
             messages = "\n".join(map(json.dumps, [
@@ -98,8 +133,9 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_profiles(folder, cases)
             summary = {"id": "read", "profiles": [{"out_paths": ["/staging/read.out"]}]}
-            (folder / "summary.json").write_text(json.dumps(summary))
-            (folder / "read.out").write_text("events: Ir Dr Dw Bc Bi\ntotals: 64 32 16 8 0\n")
+            (folder / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            (folder / "read.out").write_text(
+                "events: Ir Dr Dw Bc Bi\ntotals: 64 32 16 8 0\n", encoding="utf-8")
             self.assertEqual(read_profiles(folder, cases)["read"]["instructions"], 8)
 
 

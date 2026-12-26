@@ -15,8 +15,11 @@ For a comparison of two **committed** revisions, use the same command without
 python3 benches/compare.py origin/main HEAD --out target/comparison
 ```
 
-The runner exports both revisions to separate temporary directories, overlays
-the same local benchmark sources on each, then builds the bench profile with
+The runner exports both revisions under the system temporary directory outside
+the checkout. Set `TMPDIR` to an external directory if needed. Cargo and rustup
+can still read configuration from the snapshots, their shared ancestors and
+your user settings. The runner normalizes CRLF to LF before hashing and overlaying
+the same local benchmark sources on each revision, then builds the bench profile with
 `--locked` and default features. Both commits must support the harness API and
 workspace layout. Uncommitted library edits are excluded. Save any local
 harness edits needed to reproduce the recorded SHA-256. Each benchmark build
@@ -24,7 +27,9 @@ records Cargo's target, the full `rustc -vV` output from its compiler and wrappe
 and the ordered arguments in `CARGO_ENCODED_RUSTFLAGS`. This includes flags
 selected by each snapshot's `.cargo/config.toml`. If any of these differ, the
 runner writes both records to `build-mismatch.json` and stops before profiling
-or timing. Keep other Cargo settings such as profile overrides consistent.
+or timing. The report also records the caller's Hive build switches, compiler
+wrappers, bootstrap and target overrides. Keep other Cargo settings such as
+profile overrides consistent.
 
 The runner copies the compiler probe into each benchmark package. This keeps
 the library build logic at its own revision, including on older commits without
