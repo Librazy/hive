@@ -1,0 +1,107 @@
+"""Run with python3 -B benches/test_compare.py."""
+
+from functools import partial
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from compare import (Compiler, build_outputs, common_compiler, output, per_operation,
+                     read_profiles, round_schedule, summarize)
+
+
+class ComparisonTests(unittest.TestCase):
+    def test_read_cargo_selected_compiler_target_and_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            messages = "\n".join(map(json.dumps, [
+                {"reason": "build-script-executed", "out_dir": str(Path(tmp) / "other")},
+                {"reason": "build-script-executed", "out_dir": tmp},
+                {"reason": "compiler-artifact", "target": {"name": "operations"},
+                 "executable": "operations.exe"},
+            ]))
+            with self.assertRaisesRegex(ValueError, "expected one benchmark compiler"):
+                build_outputs(messages)
+            rustc = "rustc 1.100.1\nhost: host-triple\nLLVM version: 23.1.5"
+            (Path(tmp) / "hive-bench-compiler.txt").write_text(
+                f"target-triple\n{rustc}\n", encoding="utf-8")
+            # Missing metadata must not be interpreted as an empty flag list.
+            with self.assertRaises(FileNotFoundError):
+                build_outputs(messages)
+            record = Path(tmp) / "hive-bench-rustflags.txt"
+            record.write_bytes(b"")
+            binaries, compiler = build_outputs(messages)
+            self.assertEqual(binaries["operations"], "operations.exe")
+            self.assertEqual(compiler, Compiler("target-triple", rustc, ()))
+            flags = ("-C", "target-cpu=native", "--remap-path-prefix=/with space=/src")
+            record.write_bytes("\x1f".join(flags).encode("utf-8"))
+            self.assertEqual(build_outputs(messages)[1].rustflags, flags)
+
+    def test_reject_different_compilers_or_targets(self):
+        base = Compiler("target", "rustc 1.100.1\ncommit-hash: aaa", ())
+        self.assertEqual(common_compiler(base, base), base)
+        for candidate in [base._replace(rustc="rustc 1.100.1\ncommit-hash: bbb"),
+                          base._replace(target="other")]:
+            with self.assertRaisesRegex(ValueError, "compiler or target mismatch"):
+                common_compiler(base, candidate)
+
+    def test_compare_effective_flags_in_order(self):
+        base = Compiler("target", "rustc", ("-Copt-level=2", "-Copt-level=3"))
+        self.assertEqual(common_compiler(base, base), base)
+        for flags in [(), ("-Ctarget-cpu=native",), base.rustflags[::-1]]:
+            with self.assertRaisesRegex(ValueError, "rustflags mismatch"):
+                common_compiler(base, base._replace(rustflags=flags))
+
+    def test_utf8_executable_path_with_cp936_default(self):
+        path = r"C:\测试\allocations.exe"
+        message = json.dumps({"executable": path}, ensure_ascii=False).encode("utf-8")
+        emit = f"import sys; sys.stdout.buffer.write({message!r})"
+        # Simulate a Windows default code page even on UTF-8 CI hosts.
+        cp936 = partial(subprocess.check_output, encoding="cp936")
+        with patch("compare.subprocess.check_output", cp936):
+            self.assertEqual(json.loads(output(sys.executable, "-c", emit))["executable"], path)
+
+    def test_alternate_executables_and_run_control_last(self):
+        binaries = {"base": "A", "candidate": "B"}
+        schedules = [round_schedule(i, binaries) for i in range(1, 5)]
+        self.assertEqual([list(s.values()) for s in schedules],
+                         [["A", "B", "A"], ["B", "A", "A"]] * 2)
+        for schedule in schedules:
+            self.assertEqual(list(schedule)[-1], "control")
+
+    def test_pair_by_round_and_preserve_control(self):
+        results = summarize([
+            {"base": {"read": 10}, "candidate": {"read": 15}, "control": {"read": 9}},
+            {"candidate": {"read": 20}, "base": {"read": 20}, "control": {"read": 22}},
+        ], "read")
+        self.assertEqual(results["paired_ratios"], [1.5, 1.0])
+        self.assertEqual(results["aa_ratios"], [0.9, 1.1])
+        self.assertAlmostEqual(results["ratio"], 1.5 ** 0.5)
+        self.assertAlmostEqual(results["base_ops_s"], 1e9 / results["base_ns"])
+
+    def test_callgrind_columns_are_named_and_normalized(self):
+        raw = "events: Ir Dr Dw I1mr Bc Bcm Bi Bim\ntotals: 100 40 20 1 12 2 3 0\n"
+        self.assertEqual(per_operation(raw, 10), {
+            "instructions": 10, "reads": 4, "writes": 2, "branches": 1.5,
+        })
+
+    def test_missing_branch_counts_are_not_zero(self):
+        with self.assertRaises(KeyError):
+            per_operation("events: Ir Dr Dw\ntotals: 100 40 20\n", 10)
+
+    def test_profiles_must_cover_every_case_after_staging(self):
+        cases = {"read": {"operations": 8}}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with self.assertRaises(ValueError):
+                read_profiles(folder, cases)
+            summary = {"id": "read", "profiles": [{"out_paths": ["/staging/read.out"]}]}
+            (folder / "summary.json").write_text(json.dumps(summary))
+            (folder / "read.out").write_text("events: Ir Dr Dw Bc Bi\ntotals: 64 32 16 8 0\n")
+            self.assertEqual(read_profiles(folder, cases)["read"]["instructions"], 8)
+
+
+if __name__ == "__main__":
+    unittest.main()
