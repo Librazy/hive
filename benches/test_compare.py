@@ -98,13 +98,21 @@ class ComparisonTests(unittest.TestCase):
         with patch("compare.subprocess.check_output", cp936):
             self.assertEqual(json.loads(output(sys.executable, "-c", emit))["executable"], path)
 
-    def test_alternate_executables_and_run_control_last(self):
+    def test_balance_measured_pair_and_control_positions(self):
         binaries = {"base": "A", "candidate": "B"}
-        schedules = [round_schedule(i, binaries) for i in range(1, 5)]
-        self.assertEqual([list(s.values()) for s in schedules],
-                         [["A", "B", "A"], ["B", "A", "A"]] * 2)
-        for schedule in schedules:
-            self.assertEqual(list(schedule)[-1], "control")
+        schedules = [round_schedule(i, binaries) for i in range(1, 9)]
+        self.assertEqual([list(s).index("control") for s in schedules], [2, 2, 0, 0] * 2)
+        for i, schedule in enumerate(schedules):
+            self.assertEqual(schedule["control"], "A")
+            pair = [exe for side, exe in schedule.items() if side != "control"]
+            self.assertEqual(pair, ["B", "A"] if i % 2 else ["A", "B"])
+        # A fixed cost in any process slot should cancel from the paired ratio.
+        rounds = [{side: {"read": cost} for side, cost in zip(s, [13, 12, 10])}
+                  for s in schedules]
+        result = summarize(rounds, "read")
+        self.assertAlmostEqual(result["ratio"], 1.0)
+        self.assertLess(min(result["aa_ratios"]), 1.0)
+        self.assertGreater(max(result["aa_ratios"]), 1.0)
 
     def test_pair_by_round_and_preserve_control(self):
         results = summarize([
