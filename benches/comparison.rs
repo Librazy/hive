@@ -968,112 +968,176 @@ fn bench_hive_sort(c: &mut Criterion) {
     group.finish();
 }
 
-// Match capacity and black-box each result so creating a handle cannot
-// disappear even when the benchmark does not retain it.
 fn bench_element_access(c: &mut Criterion) {
     const N: usize = 4096;
     let mut group = c.benchmark_group("element_access");
     group.throughput(Throughput::Elements(N as u64));
-    group.bench_function("insert_raw", |b| {
-        b.iter_with_large_drop(|| {
-            let mut h = Hive::with_capacity(N);
-            for i in 0..N {
-                black_box(h.insert_raw(i));
-            }
-            h
-        })
-    });
-    group.bench_function("insert_ref", |b| {
-        b.iter_with_large_drop(|| {
-            let mut h = Hive::with_capacity(N);
-            for i in 0..N {
-                black_box(h.insert(i));
-            }
-            h
-        })
-    });
-    group.bench_function("insert_handle", |b| {
-        b.iter_with_large_drop(|| {
-            let mut h = Hive::with_capacity(N);
-            let mut view = h.stable_access();
-            for i in 0..N {
-                black_box(view.insert(i));
-            }
-            h
-        })
-    });
-    group.bench_function("insert_pin", |b| {
-        b.iter_with_large_drop(|| {
-            let mut h = PinnedHive::with_capacity(N);
-            for i in 0..N {
-                black_box(h.insert(i));
-            }
-            h
-        })
-    });
-    group.bench_function("insert_pin_handle", |b| {
-        b.iter_with_large_drop(|| {
-            let mut h = PinnedHive::with_capacity(N);
-            let mut view = h.pinned_access();
-            for i in 0..N {
-                black_box(view.insert(i));
-            }
-            h
-        })
-    });
 
-    let mut raw = Hive::with_capacity(N);
-    let ptrs: Vec<_> = (0..N).map(|i| raw.insert_raw(i)).collect();
+    // Setup and destruction are outside the timer. Keep each returned value
+    // observable, including handles that the benchmark immediately discards.
+    for (mode, capacity) in [("grow", 0), ("reserved", N)] {
+        let hive = || Hive::with_capacity(capacity);
+        let pinned = || PinnedHive::with_capacity(capacity);
+        group.bench_function(format!("{mode}/insert_raw"), |b| {
+            b.iter_batched_ref(
+                hive,
+                |h| {
+                    for i in 0..N {
+                        black_box(h.insert_raw(i));
+                    }
+                },
+                BatchSize::PerIteration,
+            );
+        });
+        group.bench_function(format!("{mode}/insert_ref"), |b| {
+            b.iter_batched_ref(
+                hive,
+                |h| {
+                    for i in 0..N {
+                        black_box(h.insert(i));
+                    }
+                },
+                BatchSize::PerIteration,
+            );
+        });
+        group.bench_function(format!("{mode}/insert_handle"), |b| {
+            b.iter_batched_ref(
+                hive,
+                |h| {
+                    let mut view = h.stable_access();
+                    for i in 0..N {
+                        black_box(view.insert(i));
+                    }
+                },
+                BatchSize::PerIteration,
+            );
+        });
+        group.bench_function(format!("{mode}/insert_pin"), |b| {
+            b.iter_batched_ref(
+                pinned,
+                |h| {
+                    for i in 0..N {
+                        black_box(h.insert(i));
+                    }
+                },
+                BatchSize::PerIteration,
+            );
+        });
+        group.bench_function(format!("{mode}/insert_pin_handle"), |b| {
+            b.iter_batched_ref(
+                pinned,
+                |h| {
+                    let mut view = h.pinned_access();
+                    for i in 0..N {
+                        black_box(view.insert(i));
+                    }
+                },
+                BatchSize::PerIteration,
+            );
+        });
+    }
+
     let mut h = Hive::with_capacity(N);
     let mut view = h.stable_access();
     let handles: Vec<_> = (0..N).map(|i| view.insert(i)).collect();
-    group.bench_function("read_raw", |b| {
+    let mut pinned = PinnedHive::with_capacity(N);
+    let mut pins = pinned.pinned_access();
+    let pinned_handles: Vec<_> = (0..N).map(|i| pins.insert(i)).collect();
+    {
+        let ptrs: Vec<_> = handles.iter().map(|v| v.as_ptr()).collect();
+        group.bench_function("read_raw", |b| {
+            // SAFETY: The handles stay live and are only read.
+            b.iter(|| {
+                black_box(&ptrs)
+                    .iter()
+                    .map(|&p| unsafe { *p })
+                    .sum::<usize>()
+            })
+        });
+        group.bench_function("read_handle", |b| {
+            b.iter(|| black_box(&handles).iter().map(|v| **v).sum::<usize>())
+        });
+    }
+    let ptrs: Vec<_> = pinned_handles
+        .iter()
+        .map(|v| std::ptr::from_ref(&**v))
+        .collect();
+    group.bench_function("read_pin_raw", |b| {
+        // SAFETY: The pinned handles stay live and are only read.
         b.iter(|| {
-            // SAFETY: The original elements remain live and unmodified.
             black_box(&ptrs)
                 .iter()
                 .map(|&p| unsafe { *p })
                 .sum::<usize>()
         })
     });
-    group.bench_function("read_handle", |b| {
-        b.iter(|| black_box(&handles).iter().map(|v| **v).sum::<usize>())
+    group.bench_function("read_pin_handle", |b| {
+        b.iter(|| {
+            black_box(&pinned_handles)
+                .iter()
+                .map(|v| **v)
+                .sum::<usize>()
+        })
     });
 
-    // Time only destruction. The handles borrow the hive, so construct
-    // and consume them in the same iteration instead of returning a batch.
+    // A handle borrows the hive. Keep its input vector in the same iteration
+    // and retain ownership of the backing allocation until after elapsed().
     group.bench_function("erase_raw", |b| {
         let mut h = Hive::with_capacity(N);
         b.iter_custom(|iters| {
             let mut elapsed = Duration::ZERO;
             for _ in 0..iters {
-                let ptrs: Vec<_> = (0..N).map(|i| h.insert_raw(i)).collect();
+                let mut input = (0..N)
+                    .map(|i| h.insert_raw(i))
+                    .collect::<Vec<_>>()
+                    .into_iter();
                 let start = std::time::Instant::now();
-                for p in black_box(ptrs) {
+                for ptr in black_box(&mut input) {
                     // SAFETY: Each fresh slot is erased once.
-                    unsafe { h.erase_raw(p) };
+                    unsafe { h.erase_raw(ptr) };
                 }
                 elapsed += start.elapsed();
+                drop(input);
+                assert!(h.is_empty());
             }
             elapsed
         });
     });
-    group.bench_function("erase_handle", |b| {
-        let mut h = Hive::with_capacity(N);
-        b.iter_custom(|iters| {
-            let mut elapsed = Duration::ZERO;
-            for _ in 0..iters {
-                let mut v = h.stable_access();
-                let handles: Vec<_> = (0..N).map(|i| v.insert(i)).collect();
-                let start = std::time::Instant::now();
-                for handle in black_box(handles) {
-                    v.erase(handle).unwrap();
-                }
-                elapsed += start.elapsed();
-            }
-            elapsed
-        });
-    });
+
+    macro_rules! erase_handles {
+        ($name:literal, $owner:ident, $access:ident, $check:expr) => {
+            group.bench_function($name, |b| {
+                let mut h = $owner::with_capacity(N);
+                b.iter_custom(|iters| {
+                    let mut elapsed = Duration::ZERO;
+                    for _ in 0..iters {
+                        let mut view = h.$access();
+                        let mut input = (0..N)
+                            .map(|i| view.insert(i))
+                            .collect::<Vec<_>>()
+                            .into_iter();
+                        let start = std::time::Instant::now();
+                        for handle in black_box(&mut input) {
+                            let result = view.erase(handle);
+                            if $check {
+                                assert!(result.is_ok());
+                            } else {
+                                result.unwrap();
+                            }
+                        }
+                        elapsed += start.elapsed();
+                        drop(input);
+                        assert!(view.is_empty());
+                    }
+                    elapsed
+                });
+            });
+        };
+    }
+    erase_handles!("erase_handle", Hive, stable_access, false);
+    erase_handles!("erase_handle_checked", Hive, stable_access, true);
+    erase_handles!("erase_pin_handle", PinnedHive, pinned_access, false);
+    erase_handles!("erase_pin_handle_checked", PinnedHive, pinned_access, true);
     group.finish();
 }
 
