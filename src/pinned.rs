@@ -4,7 +4,7 @@
 //! never expose the backing Hive, an ordinary Element, or a mutable T for
 //! !Unpin values. Hive's drop guard finishes the remaining slots on unwind.
 
-use crate::allocator::{Allocator, Global};
+use crate::allocator::{Global, StaticAllocator};
 use crate::{BlockCapacityLimits, Element, Hive, InvalidBlockCapacityLimits};
 use core::iter::FusedIterator;
 use core::pin::Pin;
@@ -16,6 +16,20 @@ use core::ptr;
 /// to hold several pins while inserting and erasing elements. With the
 /// `pin-init` feature, `insert_pin_init` can initialize a self-referential
 /// value directly at its final address.
+///
+/// The allocator must implement [`StaticAllocator`]. If the owner is forgotten,
+/// its slots must remain valid even after the allocator's lifetime ends.
+/// An arena that can reclaim storage on reset cannot provide this guarantee.
+///
+/// ```compile_fail,E0277
+/// use hive::{allocator::Allocator, PinnedHive};
+/// fn from_arena<'a, A>(arena: &'a A)
+/// where
+///     &'a A: Allocator + Clone,
+/// {
+///     let _ = PinnedHive::<core::marker::PhantomPinned, _>::new_in(arena);
+/// }
+/// ```
 ///
 /// ```
 /// let mut tasks = hive::PinnedHive::new();
@@ -39,7 +53,7 @@ use core::ptr;
 /// h.insert(PhantomPinned);
 /// let movable = h.into_hive();
 /// ```
-pub struct PinnedHive<T, A: Allocator = Global> {
+pub struct PinnedHive<T, A: StaticAllocator = Global> {
     hive: Hive<T, A>,
 }
 
@@ -52,7 +66,7 @@ pub struct PinnedHive<T, A: Allocator = Global> {
 /// let item = h.pinned_access().insert(PhantomPinned);
 /// let movable = Pin::into_inner(item);
 /// ```
-pub struct PinnedAccess<'h, T, A: Allocator = Global> {
+pub struct PinnedAccess<'h, T, A: StaticAllocator = Global> {
     owner: &'h mut PinnedHive<T, A>,
 }
 
@@ -79,7 +93,7 @@ impl<T> PinnedHive<T> {
     }
 }
 
-impl<T, A: Allocator> PinnedHive<T, A> {
+impl<T, A: StaticAllocator> PinnedHive<T, A> {
     /// Borrows this collection for insertion and targeted in-place destruction.
     pub fn pinned_access(&mut self) -> PinnedAccess<'_, T, A> {
         PinnedAccess { owner: self }
@@ -152,7 +166,7 @@ impl<T, A: Allocator> PinnedHive<T, A> {
     }
 }
 
-impl<T, A: Allocator + Clone> PinnedHive<T, A> {
+impl<T, A: StaticAllocator + Clone> PinnedHive<T, A> {
     /// Creates an empty collection using `allocator`.
     pub fn new_in(allocator: A) -> Self {
         Self {
@@ -252,7 +266,7 @@ impl<T, A: Allocator + Clone> PinnedHive<T, A> {
     }
 }
 
-impl<T, A: Allocator> PinnedAccess<'_, T, A> {
+impl<T, A: StaticAllocator> PinnedAccess<'_, T, A> {
     /// Returns the number of live values.
     pub fn len(&self) -> usize {
         self.owner.len()
@@ -279,7 +293,7 @@ impl<T, A: Allocator> PinnedAccess<'_, T, A> {
     }
 }
 
-impl<'h, T, A: Allocator + Clone> PinnedAccess<'h, T, A> {
+impl<'h, T, A: StaticAllocator + Clone> PinnedAccess<'h, T, A> {
     /// Pins a fresh value and issues its unique handle.
     pub fn insert(&mut self, value: T) -> Pin<Element<'h, T>> {
         let ptr = self.owner.hive.insert_raw_mut(value);
@@ -352,4 +366,55 @@ impl<'h, T, A: Allocator + Clone> PinnedAccess<'h, T, A> {
     pub fn trim_capacity_to(&mut self, capacity: usize) {
         self.owner.trim_capacity_to(capacity)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn handles_and_pins_allocate_only_the_preallocated_group() {
+    use crate::allocator::{AllocError, Allocator};
+    use alloc::vec::Vec;
+    use core::{alloc::Layout, cell::Cell, ptr::NonNull};
+
+    #[derive(Clone)]
+    struct Counting<'a>(&'a Cell<usize>);
+
+    // SAFETY: All allocation operations forward unchanged to Global.
+    unsafe impl Allocator for Counting<'_> {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            let block = Global.allocate(layout)?;
+            self.0.set(self.0.get() + 1);
+            Ok(block)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            unsafe { Global.deallocate(ptr, layout) };
+            self.0.set(self.0.get() - 1);
+        }
+    }
+
+    // SAFETY: Only the counter is borrowed. Global owns the storage.
+    // Implement the standard trait directly to check re-export identity.
+    #[cfg(hive_static_allocator)]
+    unsafe impl core::alloc::StaticAllocator for Counting<'_> {}
+    #[cfg(not(hive_static_allocator))]
+    unsafe impl StaticAllocator for Counting<'_> {}
+
+    let blocks = Cell::new(0);
+    let alloc = Counting(&blocks);
+    let mut h = Hive::new_in(alloc.clone());
+    h.reserve(32);
+    let mut pinned = PinnedHive::with_capacity_in(32, alloc);
+    // One header and one data block per hive.
+    assert_eq!(blocks.get(), 4);
+    let mut view = h.stable_access();
+    let mut pins = pinned.pinned_access();
+    let handles: Vec<_> = (0..32).map(|i| (view.insert(i), pins.insert(i))).collect();
+    assert_eq!(blocks.get(), 4);
+    for (item, pin) in handles {
+        view.erase(item).unwrap();
+        pins.erase(pin).unwrap();
+    }
+    drop(h);
+    drop(pinned);
+    assert_eq!(blocks.get(), 0);
 }

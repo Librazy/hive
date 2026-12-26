@@ -142,13 +142,32 @@ to disable the `try_fold` override. Block-wise `fold` remains available.
 | `allocator_api` | No | Unlocks custom allocator support (Rust 1.100+ or nightly) |
 | `pin-init` | No | Enables fallible in-place initialization in both collections and their views, plus pinned pool guards |
 
-Default builds use the crate's stable-compatible global allocator shim. Enable
-`allocator_api` only when you need Rust's `Allocator` trait and custom
-allocator constructors:
+Default builds use Hive's allocator shim. Enable `allocator_api` to use
+Rust's `Allocator` trait.
 
 ```sh
 cargo +nightly test --features allocator_api
 ```
+
+### Allocators for pinned values
+
+`PinnedHive` and the `insert_pin_init` methods on `Pool` and `SyncPool`
+require `hive::allocator::StaticAllocator`. A forgotten owner can leave a
+pinned value alive indefinitely. An arena that reclaims its blocks on reset
+or drop cannot uphold this guarantee. Ordinary Hive and pool operations
+continue to accept such allocators.
+
+With `allocator_api`, Hive re-exports `core::alloc::StaticAllocator` when
+the compiler permits it. A standard implementation then works directly.
+Crates naming or implementing the unstable standard marker need
+`#![feature(allocator_ext)]` on current nightly. Earlier nightlies such as
+`nightly-2026-08-27` expose it through `#![feature(allocator_api)]` alone.
+Using the default allocator needs no gate.
+Other builds provide a local unsafe trait with the same safety requirements.
+
+If Cargo's `-Zallow-features` excludes `allocator_ext`, set
+`HIVE_DISABLE_ALLOCATOR_EXT=1` to skip the gated implementation. The compiler
+probe already respects restrictions passed through `RUSTFLAGS`.
 
 ## Differences from the C++ API
 

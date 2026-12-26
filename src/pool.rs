@@ -15,9 +15,8 @@
 //!
 //! # Why pools?
 //!
-//! `Hive` exposes raw pointers and requires `unsafe` for erasure. The pool
-//! wrappers provide a safe subset of that API: callers insert elements and
-//! receive RAII guard types that automatically erase their element on drop.
+//! Callers insert elements and receive RAII guards that automatically erase
+//! their element on drop.
 //! Direct references (`&T`/`&mut T`) are handed out safely because the guards
 //! enforce exclusive ownership and automatic cleanup.
 //!
@@ -26,7 +25,9 @@
 //! Pools are safe because:
 //! - Only insertion and metadata (`len`, `is_empty`, `capacity`) are exposed.
 //! - Each guard uniquely owns its element. Guards are not cloneable.
-//! - Guard drops erase the element, and drop is guaranteed to run exactly once.
+//! - Dropping a guard erases its element. Forgetting a guard can leak it.
+//! - Pinned guards require storage that remains valid even if the guard and
+//!   pool are both forgotten.
 //!
 //! The backing `Hive` is always accessed under the pool's internal invariants,
 //! so no raw pointer management is exposed to the caller.
@@ -277,7 +278,15 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
     /// initializer succeeds; on error, the pool remains unchanged apart from any
     /// allocation that may be retained for later reuse.
     ///
-    /// Requires the `pin-init` feature.
+    /// Requires the `pin-init` feature and a [`StaticAllocator`](crate::allocator::StaticAllocator)
+    /// so forgetting the guard and pool cannot invalidate the pinned value.
+    ///
+    /// ```compile_fail,E0277
+    /// use hive::{allocator::Allocator, Pool};
+    /// fn pin<A: Allocator + Clone>(pool: &Pool<u32, A>) {
+    ///     let _ = pool.insert_pin_init::<_, core::convert::Infallible>(1u32);
+    /// }
+    /// ```
     ///
     /// # Panics
     ///
@@ -286,6 +295,7 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
     #[cfg(feature = "pin-init")]
     pub fn insert_pin_init<I, E>(&self, init: I) -> Result<Pin<Pooled<'_, T, A>>, E>
     where
+        A: crate::allocator::StaticAllocator,
         I: pin_init::Init<T, E>,
     {
         let ptr = self.storage.borrow_mut().reserve_slot();
@@ -519,7 +529,15 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     /// initializer succeeds; on error, the pool remains unchanged apart from any
     /// allocation that may be retained for later reuse.
     ///
-    /// Requires the `pin-init` feature.
+    /// Requires the `pin-init` feature and a [`StaticAllocator`](crate::allocator::StaticAllocator)
+    /// so forgetting the guard and pool cannot invalidate the pinned value.
+    ///
+    /// ```compile_fail,E0277
+    /// use hive::{allocator::Allocator, SyncPool};
+    /// fn pin<A: Allocator + Clone>(pool: &SyncPool<u32, A>) {
+    ///     let _ = pool.insert_pin_init::<_, core::convert::Infallible>(1u32);
+    /// }
+    /// ```
     ///
     /// # Panics
     ///
@@ -528,6 +546,7 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     #[cfg(feature = "pin-init")]
     pub fn insert_pin_init<I, E>(&self, init: I) -> Result<Pin<SyncPooled<T, A>>, E>
     where
+        A: crate::allocator::StaticAllocator,
         I: pin_init::Init<T, E>,
     {
         let ptr = lock_storage(&self.storage).reserve_slot();

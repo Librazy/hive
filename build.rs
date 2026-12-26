@@ -34,6 +34,11 @@ impl Iterator for Probe {
 
 const TRAVERSAL_FEATURE: &str = "#![feature(try_trait_v2)]";
 
+const STATIC_ALLOCATOR_PROBE: &str = r#"
+//! Check the pinning marker independently of the base allocator API.
+pub use core::alloc::StaticAllocator;
+"#;
+
 const FEATURE_PERMISSION_PROBE: &str = r#"
 //! Checks whether this build may enable the traversal feature.
 use core::ops::Try;
@@ -116,10 +121,13 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP");
     println!("cargo:rerun-if-env-changed=HIVE_DISABLE_OPTIMIZED_TRAVERSAL");
+    println!("cargo:rerun-if-env-changed=HIVE_DISABLE_ALLOCATOR_EXT");
     println!("cargo:rustc-check-cfg=cfg(hive_optimized_traversal)");
     println!("cargo:rustc-check-cfg=cfg(hive_try_trait_v2)");
 
     println!("cargo:rustc-check-cfg=cfg(hive_allocator_gate)");
+    println!("cargo:rustc-check-cfg=cfg(hive_static_allocator)");
+    println!("cargo:rustc-check-cfg=cfg(hive_static_allocator_gate)");
     let allocator_api = env::var_os("CARGO_FEATURE_ALLOCATOR_API").is_some();
     let disable_traversal =
         env::var_os("HIVE_DISABLE_OPTIMIZED_TRAVERSAL").as_deref() == Some(OsStr::new("1"));
@@ -161,10 +169,40 @@ fn main() {
     // actual imports so older nightlies can still enable the original gate.
     if allocator_api {
         let probe = "extern crate alloc; pub use alloc::alloc::{Allocator, AllocError, Global};";
-        if !compile_probe(&mut compiler, &source, "", probe)
+        let allocator_feature = if compile_probe(&mut compiler, &source, "", probe)
             .is_some_and(|output| output.status.success())
         {
+            ""
+        } else {
             println!("cargo:rustc-cfg=hive_allocator_gate");
+            "#![feature(allocator_api)]"
+        };
+
+        // Some nightlies exposed StaticAllocator through allocator_api before
+        // allocator_ext existed. Start with the same gate as the library,
+        // then try the separate gate at the user's actual lint levels.
+        let mut marker = probe_compiler(probe_target, &source, &out_dir);
+        marker.args(&flags);
+        if compile_probe(
+            &mut marker,
+            &source,
+            allocator_feature,
+            STATIC_ALLOCATOR_PROBE,
+        )
+        .is_some_and(|output| output.status.success())
+        {
+            println!("cargo:rustc-cfg=hive_static_allocator");
+        } else if env::var_os("HIVE_DISABLE_ALLOCATOR_EXT").as_deref() != Some(OsStr::new("1"))
+            && compile_probe(
+                &mut marker,
+                &source,
+                "#![feature(allocator_ext)]",
+                STATIC_ALLOCATOR_PROBE,
+            )
+            .is_some_and(|output| output.status.success())
+        {
+            println!("cargo:rustc-cfg=hive_static_allocator");
+            println!("cargo:rustc-cfg=hive_static_allocator_gate");
         }
     }
     if disable_traversal {
