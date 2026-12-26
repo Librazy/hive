@@ -79,7 +79,8 @@
 )]
 #![no_std]
 #![cfg_attr(hive_allocator_gate, feature(allocator_api))]
-// The traversal probe uses rustc flags, while Rustdoc receives its own flags.
+// The probes use rustc flags, while rustdoc receives its own flags.
+#![cfg_attr(all(hive_static_allocator_gate, not(doc)), feature(allocator_ext))]
 #![cfg_attr(all(hive_try_trait_v2, not(doc)), feature(try_trait_v2))]
 
 #[cfg(feature = "std")]

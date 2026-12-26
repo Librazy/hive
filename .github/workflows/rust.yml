@@ -33,6 +33,17 @@ jobs:
         check_traversal '-Dmissing_docs -Zallow-features=try_trait_v2' enabled
         HIVE_DISABLE_OPTIMIZED_TRAVERSAL=1 check_traversal '' disabled
         RUSTFLAGS=-Dunstable-features cargo check --locked
+    - name: Check pinned allocator detection and restricted feature builds
+      run: |
+        cargo rustc --locked --lib --features allocator_api -- --print cfg | grep -x hive_static_allocator
+        RUSTFLAGS=-Zallow-features= cargo check --locked --features allocator_api
+        HIVE_DISABLE_OPTIMIZED_TRAVERSAL=1 HIVE_DISABLE_ALLOCATOR_EXT=1 cargo -Zallow-features= check --locked --features allocator_api
+        RUSTDOCFLAGS="-Zallow-features= -D warnings" cargo doc --locked --no-deps --features allocator_api
+    - name: Check StaticAllocator before the allocator_ext split
+      run: |
+        rustup toolchain install nightly-2026-08-27 --profile minimal
+        cargo +nightly-2026-08-27 rustc --locked --lib --features allocator_api -- --print cfg | grep -x hive_static_allocator
+        cargo +nightly-2026-08-27 test --locked --lib --features allocator_api handles_and_pins_allocate_only_the_preallocated_group
 
   clippy:
     runs-on: ubuntu-latest
@@ -135,7 +146,7 @@ jobs:
     - name: Run Miri
       run: cargo miri test --target ${{ matrix.target }} --verbose
     - name: Miri allocator and panic regressions with optional features
-      run: cargo miri test --target ${{ matrix.target }} --features allocator_api,pin-init --test drop_safety --verbose
+      run: cargo miri test --target ${{ matrix.target }} --features allocator_api,pin-init --lib --test drop_safety --verbose
     - name: Check stable and pinned access under Tree Borrows
       if: matrix.target == 'x86_64-unknown-linux-gnu'
       env:

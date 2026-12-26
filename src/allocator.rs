@@ -9,15 +9,51 @@
 //! 2. **Without `allocator_api`** (stable-compatible polyfill): provides a
 //!    minimal, unsafe `Allocator` trait and a `Global` struct that delegates to
 //!    the system allocator. This lets the rest of the crate compile without
-//!    nightly feature gates, albeit with global-allocator-only support.
+//!    nightly feature gates.
 //!
-//! In both configurations, the items [`Allocator`], [`Global`], and
-//! [`AllocError`] are always available at this module's root.
+//! Pinned storage additionally requires [`StaticAllocator`]. With `allocator_api`,
+//! Hive re-exports the standard marker when the compiler permits it. Otherwise
+//! it provides a local marker with the same safety requirements.
 
 #[cfg(feature = "allocator_api")]
 pub use alloc::alloc::Global;
 #[cfg(feature = "allocator_api")]
 pub use core::alloc::{AllocError, Allocator};
+
+// Rustdoc can have a different feature allowlist. Render the same contract
+// locally when the standard marker would require an unstable feature.
+#[cfg(all(hive_static_allocator, not(all(doc, hive_static_allocator_gate))))]
+pub use core::alloc::StaticAllocator;
+
+#[cfg(any(not(hive_static_allocator), all(doc, hive_static_allocator_gate)))]
+pub use marker::StaticAllocator;
+
+#[cfg(any(not(hive_static_allocator), all(doc, hive_static_allocator_gate)))]
+mod marker {
+    use super::{Allocator, Global};
+
+    /// An allocator whose outstanding allocations survive even a forgotten owner.
+    ///
+    /// # Safety
+    ///
+    /// Only explicit deallocation or reallocation may invalidate a live block.
+    /// Dropping the allocator, ending a borrow or calling a safe method such as
+    /// an arena reset must never reclaim or reuse it. This must hold for all
+    /// instances, including all supertypes and equivalent allocators. A `'static`
+    /// bound alone does not establish this guarantee.
+    pub unsafe trait StaticAllocator: Allocator {}
+
+    // SAFETY: Global has no per-instance state and only releases blocks explicitly.
+    unsafe impl StaticAllocator for Global {}
+
+    // SAFETY: System also has no instance-owned storage.
+    #[cfg(all(feature = "allocator_api", feature = "std"))]
+    unsafe impl StaticAllocator for std::alloc::System {}
+
+    // SAFETY: A reference cannot revoke the backing allocator's guarantee.
+    #[cfg(feature = "allocator_api")]
+    unsafe impl<A: StaticAllocator + ?Sized> StaticAllocator for &A where Self: Allocator {}
+}
 
 #[cfg(not(feature = "allocator_api"))]
 mod polyfill {
