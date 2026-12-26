@@ -44,6 +44,13 @@ jobs:
         rustup toolchain install nightly-2026-08-27 --profile minimal
         cargo +nightly-2026-08-27 rustc --locked --lib --features allocator_api -- --print cfg | grep -x hive_static_allocator
         cargo +nightly-2026-08-27 test --locked --lib --features allocator_api handles_and_pins_allocate_only_the_preallocated_group
+    - name: Check unified allocator features in benchmark targets
+      run: cargo +nightly-2026-08-27 check --locked --workspace --all-targets --all-features
+    - name: Check polyfill benchmarks with Cargo feature gates disabled
+      env:
+        HIVE_DISABLE_OPTIMIZED_TRAVERSAL: "1"
+        HIVE_DISABLE_BENCH_ALLOCATOR_GATE: "1"
+      run: cargo +nightly-2026-08-27 -Zallow-features= check --locked -p hive-benches --lib --bin allocations
 
   clippy:
     runs-on: ubuntu-latest
@@ -73,6 +80,12 @@ jobs:
       env:
         RUSTDOCFLAGS: -D warnings
     - run: cargo +stable test --locked --all-features
+    - name: Verify benchmark workloads and accounting
+      run: |
+        cargo test --locked -p hive-benches
+        cargo test --locked -p hive-benches --bench operations
+        cargo test --locked -p hive-benches --bench comparison -- element_access
+        python3 -B benches/test_compare.py
 
   test:
     name: Tests (${{ matrix.name }})
