@@ -179,6 +179,9 @@ probe already respects restrictions passed through `RUSTFLAGS`.
 
 ## Benchmarks
 
+See the [paired comparison guide](benches/README.md) for revision comparisons,
+allocation accounting and optional Linux instruction profiles.
+
 ```sh
 cargo bench -p hive-benches --bench comparison
 ```
