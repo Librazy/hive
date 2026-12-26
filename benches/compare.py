@@ -30,7 +30,28 @@ def harness():
     files = {p: (ROOT / p).read_bytes() for p in sorted(paths)}
     # Keep the harness self-contained even on revisions predating the shared probe.
     files["benches/build_probe.rs"] = (ROOT / "build_probe.rs").read_bytes()
-    return files
+    # Hash and compile identical text regardless of Git's checkout line endings.
+    return {name: source.replace(b"\r\n", b"\n") for name, source in files.items()}
+
+
+def build_environment():
+    keys = {
+        "HIVE_DISABLE_OPTIMIZED_TRAVERSAL", "HIVE_DISABLE_ALLOCATOR_EXT",
+        "HIVE_DISABLE_BENCH_ALLOCATOR_GATE", "RUSTFLAGS", "RUSTUP_TOOLCHAIN",
+        "RUSTC", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER",
+        "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET",
+    }
+    return {k: v for k, v in os.environ.items() if k in keys
+            or k.startswith("CARGO_PROFILE_") or k.endswith("_RUSTFLAGS")}
+
+
+def snapshot_parent():
+    # Cargo and rustup walk up from each snapshot looking for configuration.
+    parent = Path(tempfile.gettempdir()).resolve()
+    if parent.is_relative_to(ROOT):
+        raise ValueError("set TMPDIR to a temporary directory outside the checkout")
+    return parent
 
 
 class Compiler(NamedTuple):
@@ -123,7 +144,7 @@ def pin(cpu):
 
 def cpu_name():
     if sys.platform == "linux":
-        for line in Path("/proc/cpuinfo").read_text().splitlines():
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
             if line.startswith("model name"):
                 return line.split(":", 1)[1].strip()
     if sys.platform == "darwin":
@@ -147,12 +168,13 @@ def round_schedule(number, binaries):
 def measure(binary, folder, flags, cases):
     folder.mkdir()
     env = dict(os.environ, CRITERION_HOME=str(folder))
-    with (folder / "log.txt").open("w") as log:
+    with (folder / "log.txt").open("wb") as log:
         subprocess.run([binary, "--bench", "--noplot", *flags], check=True, env=env,
                        cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
     result = {}
     for name, case in cases.items():
-        sample = json.loads((folder / "operations" / name / "new/sample.json").read_text())
+        path = folder / "operations" / name / "new/sample.json"
+        sample = json.loads(path.read_text(encoding="utf-8"))
         result[name] = sum(sample["times"]) / sum(sample["iters"]) / case["operations"]
     return result
 
@@ -168,13 +190,13 @@ def callgrind(directory, folder, cases):
 def read_profiles(folder, cases):
     result = {}
     for path in folder.rglob("summary.json"):
-        summary = json.loads(path.read_text())
+        summary = json.loads(path.read_text(encoding="utf-8"))
         name = summary["id"]
         profile, = summary["profiles"]
         raw, = profile["out_paths"]
         # Gungraun stages output in a temporary path, then moves it next to
         # summary.json. The embedded absolute path can already be stale.
-        contents = path.with_name(Path(raw).name).read_text(errors="replace")
+        contents = path.with_name(Path(raw).name).read_text(encoding="utf-8", errors="replace")
         result[name] = per_operation(contents, cases[name]["operations"])
     if result.keys() != cases.keys():
         raise ValueError(f"missing or unexpected Callgrind profiles: {result.keys() ^ cases.keys()}")
@@ -240,6 +262,7 @@ def main():
         parser.error("use an even number of rounds >= 2 for balanced order")
     if args.callgrind and sys.platform != "linux":
         parser.error("--callgrind requires Linux")
+    parent = snapshot_parent()
     out = args.out.resolve()
     out.mkdir(parents=True)
     files = harness()
@@ -254,20 +277,17 @@ def main():
     if args.quick:
         flags += ["--nresamples", "1000"]
     data = dict(revisions=revisions, harness_sha256=digest.hexdigest(),
-                cargo=output("cargo", "-V"), cpu=cpu_name(), os=platform.platform(),
+                cargo={}, cpu=cpu_name(), os=platform.platform(),
                 profile="bench", features=["std"], allocator="System (global + forwarding probe)",
-                build_env={k: v for k, v in os.environ.items() if k in
-                           ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN",
-                            "RUSTC", "CARGO_BUILD_RUSTC", "HIVE_DISABLE_BENCH_ALLOCATOR_GATE")
-                           or k.startswith("CARGO_PROFILE_") or k.endswith("_RUSTFLAGS")},
+                build_env=build_environment(),
                 criterion_args=flags, allocations={}, rounds=[], simulated_callgrind_per_op={})
-    (ROOT / "target").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+    with tempfile.TemporaryDirectory(dir=parent) as tmp:
         binaries = {}
         compilers = {}
         for side, sha in revisions.items():
             directory = Path(tmp) / side
             binaries[side], data["allocations"][side], compilers[side] = snapshot(directory, sha, files)
+            data["cargo"][side] = output("cargo", "-V", cwd=directory)
         try:
             compiler = common_compiler(compilers["base"], compilers["candidate"])
         except ValueError:
