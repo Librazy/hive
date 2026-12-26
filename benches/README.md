@@ -60,10 +60,12 @@ that still requires that feature.
   arrays preserve Cargo's argument boundaries and order. Each round has a directory per process with
   the Criterion log and raw `operations/<case>/new/sample.json` files.
 - Odd rounds run baseline then candidate. Even rounds run candidate then
-  baseline. Each pair is followed by a control run of the **same baseline
-  executable**. The control/base ratio estimates process noise. It cannot
-  diagnose code placement. The runner builds the candidate separately even
-  when both revisions are identical.
+  baseline. The **same baseline executable** runs again as a control, last in
+  rounds 1 and 2, first in rounds 3 and 4. The cycle repeats every four rounds.
+  Use a multiple of four to balance early and late controls. A two-round smoke
+  test always runs the control last. The control/base range includes process
+  noise and position effects. It cannot diagnose code placement. The candidate
+  is built separately even when both revisions are identical.
 - The runner selects the first available CPU on Linux and Windows unless
   overridden. Other platforms run unpinned. Each process warms up every case.
   By default four rounds use 20 samples, 0.5 s warm-up and a 1 s measurement

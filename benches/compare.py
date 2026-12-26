@@ -158,11 +158,10 @@ def cpu_name():
 
 
 def round_schedule(number, binaries):
-    # Reverse only the measured pair. The control reuses the base executable.
+    # Move the control after each AB/BA pair so neither binary owns the middle slot.
     pair = ("base", "candidate") if number % 2 else ("candidate", "base")
-    schedule = {side: binaries[side] for side in pair}
-    schedule["control"] = binaries["base"]
-    return schedule
+    order = (*pair, "control") if (number - 1) % 4 < 2 else ("control", *pair)
+    return {side: binaries["base" if side == "control" else side] for side in order}
 
 
 def measure(binary, folder, flags, cases):
