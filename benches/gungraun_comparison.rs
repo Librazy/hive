@@ -2,6 +2,8 @@
 use gungraun::prelude::*;
 #[cfg(target_os = "linux")]
 use hive::Hive;
+#[cfg(target_os = "linux")]
+use hive_benches::{Batch, Case, Completed};
 #[cfg(all(target_os = "linux", feature = "pin-init"))]
 use std::convert::Infallible;
 #[cfg(target_os = "linux")]
@@ -11,6 +13,36 @@ use std::hint::black_box;
 mod common;
 #[cfg(target_os = "linux")]
 use common::*;
+
+#[cfg(target_os = "linux")]
+fn verify(output: Completed) {
+    output.verify();
+}
+
+#[cfg(target_os = "linux")]
+#[library_benchmark(setup = Case::prepare, teardown = verify)]
+#[bench::reverse_64(Case::Reverse(64))]
+#[bench::reverse_128(Case::Reverse(128))]
+#[bench::reverse_256(Case::Reverse(256))]
+#[bench::reverse_512(Case::Reverse(512))]
+#[bench::forward_512(Case::Forward)]
+#[bench::retain_half(Case::Retain)]
+#[bench::read(Case::Read)]
+#[bench::erase_insert(Case::EraseInsert)]
+#[bench::mixed(Case::Mixed)]
+fn isolated(batch: Batch) -> Completed {
+    batch.run()
+}
+
+#[cfg(target_os = "linux")]
+library_benchmark_group!(
+    name = operations,
+    config = LibraryBenchmarkConfig::default().tool(gungraun::Callgrind::with_args([
+        "branch-sim=yes",
+        "cache-sim=yes"
+    ])),
+    benchmarks = [isolated]
+);
 
 #[cfg(target_os = "linux")]
 #[library_benchmark]
@@ -219,7 +251,7 @@ fn hive_splice_append_with_gaps() -> Hive<u64> {
 
 #[cfg(all(target_os = "linux", feature = "pin-init"))]
 library_benchmark_group!(
-    name = hive_comparison,
+    name = hive_end_to_end,
     benchmarks = [
         hive_insert,
         hive_emplace,
@@ -240,7 +272,7 @@ library_benchmark_group!(
 
 #[cfg(all(target_os = "linux", not(feature = "pin-init")))]
 library_benchmark_group!(
-    name = hive_comparison,
+    name = hive_end_to_end,
     benchmarks = [
         hive_insert,
         hive_emplace,
@@ -257,7 +289,7 @@ library_benchmark_group!(
 );
 
 #[cfg(target_os = "linux")]
-gungraun::main!(library_benchmark_groups = hive_comparison);
+gungraun::main!(library_benchmark_groups = operations, hive_end_to_end);
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
