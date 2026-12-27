@@ -7,11 +7,17 @@ use hive::{BlockCapacityLimits, Hive};
 use std::hint::black_box;
 
 mod application;
+pub mod study;
 use application::{Cycle, Dropped, Owned, Particles, FRAMES, PARTICLES};
 pub use application::{Pattern, Payload, Phase};
 
 // Only the standalone allocation probe tags element-owned storage.
 pub trait Storage: Allocator + Clone {
+    // Pinned access uses Global even in the probe. Only wrap insertions,
+    // after the handle vector has been fully reserved.
+    fn global_hive<T>(f: impl FnOnce() -> T) -> T {
+        f()
+    }
     fn payload<T>(f: impl FnOnce() -> T) -> T {
         f()
     }

@@ -3,6 +3,7 @@
 #![cfg_attr(hive_allocator_gate, allow(unused_features), feature(allocator_api))]
 
 use hive::allocator::{AllocError, Allocator, Global};
+use hive_benches::study::{cases, Window};
 use hive_benches::{Case, Storage, CASES, SEED};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -99,6 +100,13 @@ unsafe impl GlobalAlloc for Measured {
 #[derive(Clone)]
 struct Forward;
 impl Storage for Forward {
+    fn global_hive<T>(f: impl FnOnce() -> T) -> T {
+        IN_HIVE.set(true);
+        let result = f();
+        IN_HIVE.set(false);
+        result
+    }
+
     fn payload<T>(f: impl FnOnce() -> T) -> T {
         IN_PAYLOAD.set(true);
         let result = f();
@@ -155,20 +163,67 @@ fn measure(case: Case) -> (Meter, Meter, usize, usize) {
     (initial, measured, live, slots)
 }
 
+#[derive(Default)]
+struct Probe {
+    initial: Meter,
+    measured: Meter,
+}
+
+impl Window for Probe {
+    fn measure(&mut self, f: impl FnOnce()) {
+        self.initial = METER.take().unwrap();
+        start_measurement(self.initial);
+        f();
+        self.measured = METER.take().unwrap();
+        assert!(!self.measured.unmatched_free);
+    }
+}
+
 fn main() {
     println!("case,seed,slots_per_group,items,operations,live_after,capacity_after,setup_allocs,setup_frees,setup_bytes,setup_live,hive_allocs,hive_frees,hive_bytes,hive_live,scratch_allocs,scratch_frees,scratch_bytes,scratch_peak,peak_live,payload_setup,payload_allocs,payload_frees,payload_bytes,payload_live,payload_peak");
+    if std::env::args().nth(1).as_deref() == Some("--study") {
+        for case in cases() {
+            let mut probe = Probe::default();
+            METER.set(Some(Meter::default()));
+            let (live, slots) = case.run_in(Forward, &mut probe);
+            row(
+                case.name,
+                case.slots as u16,
+                case.items,
+                case.operations,
+                (probe.initial, probe.measured, live, slots),
+            );
+        }
+        return;
+    }
     for case in CASES {
-        let (initial, m, live, slots) = measure(case);
-        let setup = initial.hive;
-        let p = m.payload;
-        let h = m.hive;
-        let s = m.scratch;
-        println!(
-            "{},{SEED},{},{},{},{live},{slots},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+        row(
             case.name(),
             case.slots(),
             case.items(),
             case.operations(),
+            measure(case),
+        );
+    }
+}
+
+fn row(
+    name: String,
+    group: u16,
+    items: usize,
+    operations: usize,
+    (initial, m, live, slots): (Meter, Meter, usize, usize),
+) {
+    let setup = initial.hive;
+    let p = m.payload;
+    let h = m.hive;
+    let s = m.scratch;
+    println!(
+            "{},{SEED},{},{},{},{live},{slots},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            name,
+            group,
+            items,
+            operations,
             setup.allocs,
             setup.frees,
             setup.bytes,
@@ -189,7 +244,6 @@ fn main() {
             p.live,
             p.peak
         );
-    }
 }
 
 #[test]
