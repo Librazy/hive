@@ -2,10 +2,13 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 
 
 def sha256(path):
@@ -54,3 +57,62 @@ def inspect_binary(binary, folder):
         proc = subprocess.run([tool, "-h", "-t", "-d", "-C", str(copy)],
                               stdout=assembly, stderr=subprocess.STDOUT)
     return "assembly.txt" if proc.returncode == 0 else "objdump failed, binary saved"
+
+
+EVENTS = ("cycles", "instructions", "branch-misses", "cache-misses")
+
+
+def parse_stat(text, operations):
+    counts = dict.fromkeys(EVENTS, "unavailable")
+    measured = set()
+    for line in text.splitlines():
+        fields = line.split(";")
+        if len(fields) < 3:
+            continue
+        name = fields[2].strip().removesuffix(":u")
+        pmu = re.fullmatch(r"cpu(?:_\w+)?/([^/]+)/u?", name)
+        if pmu:
+            name = pmu[1]
+        if name not in counts:
+            continue
+        try:
+            value = float(fields[0]) / operations
+        except ValueError:
+            if name not in measured:
+                counts[name] = fields[0].strip() or "unavailable"
+            continue
+        # A pinned process should have one active PMU. Multiple scaled
+        # readings cannot be added or selected by output order.
+        counts[name] = value if name not in measured else "unavailable (multiple PMU counts)"
+        measured.add(name)
+    return counts
+
+
+def counters(binary, folder, cases):
+    # Run separately from timings. One perf process per case. The benchmark
+    # opens both FIFOs and gates counting around the prepared batches.
+    if sys.platform != "linux" or not shutil.which("perf"):
+        return {name: dict.fromkeys(EVENTS, "unavailable (requires Linux perf)") for name in cases}
+    folder.mkdir()
+    results = {}
+    for name, case in cases.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            control, ack = (Path(tmp) / f for f in ("control", "ack"))
+            os.mkfifo(control)
+            os.mkfifo(ack)
+            command = ["perf", "stat", "-x", ";", "-D", "-1", "--no-big-num",
+                       "--control", f"fifo:{control},{ack}", "-e", ",".join(e + ":u" for e in EVENTS),
+                       "--", binary, "--native-case", name, str(control), str(ack)]
+            try:
+                proc = subprocess.run(command, capture_output=True, env=dict(os.environ, LC_ALL="C"),
+                                      encoding="utf-8", errors="replace", timeout=30)
+            except subprocess.TimeoutExpired:
+                results[name] = dict.fromkeys(EVENTS, "unavailable (perf timeout)")
+                continue
+            (folder / f"{name}.log").write_text(proc.stderr, encoding="utf-8")
+            if proc.returncode != 0:
+                results[name] = dict.fromkeys(EVENTS, "unavailable (see perf log)")
+            else:
+                runs = int(proc.stdout.strip())
+                results[name] = parse_stat(proc.stderr, runs * case["operations"])
+    return results

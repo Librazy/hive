@@ -14,7 +14,7 @@ from compare import (Compiler, build_environment, build_outputs, cargo_messages,
                      common_compiler, harness,
                      output, parse_allocations, per_operation, read_profiles, report,
                      round_schedule, snapshot, snapshot_parent, summarize)
-from diagnostics import profiles
+from diagnostics import parse_stat, profiles
 from sensitivity import digest, overrides, warnings
 
 
@@ -93,6 +93,41 @@ class ComparisonTests(unittest.TestCase):
                    summary={"clear_owned": sample(10, 8), "cycle_owned": sample(100, 110)})
         _, flags = digest({"default": run})
         self.assertIn("opposite to whole cycle", flags["clear_owned"]["default"])
+
+    def test_native_events_distinguish_zero_from_unavailable(self):
+        events = parse_stat("400;;cycles:u;10;100\n0;;branch-misses:u\n"
+                            "<not supported>;;instructions:u\n", 10)
+        self.assertEqual(events, {"cycles": 40, "instructions": "<not supported>",
+                                  "branch-misses": 0, "cache-misses": "unavailable"})
+
+    def test_hybrid_perf_keeps_counted_pmu_in_either_order(self):
+        rows = ["400;;cpu_core/cycles/u;10;100", "<not counted>;;cpu_atom/cycles/u;0;0",
+                "<not supported>;;cpu_core/branch-misses/u", "0;;cpu_atom/branch-misses/u",
+                "900;;cpu_atom/instructions/", "<not counted>;;cpu_core/cache-misses/u"]
+        for order in (rows, reversed(rows)):
+            self.assertEqual(parse_stat("\n".join(order), 10), {
+                "cycles": 40, "instructions": 90, "branch-misses": 0, "cache-misses": "<not counted>",
+            })
+
+    def test_hybrid_perf_does_not_combine_scaled_counts(self):
+        rows = "400;;cpu_core/cycles/u;5;50\n200;;cpu_atom/cycles/u;5;50"
+        self.assertEqual(parse_stat(rows, 10)["cycles"], "unavailable (multiple PMU counts)")
+
+    def test_report_preserves_perf_statuses_as_visible_text(self):
+        events = parse_stat("<not supported>;;cycles:u\n<not counted>;;instructions:u\n"
+                            "0;;branch-misses:u\n120;;cache-misses:u", 10)
+        rounds = [{side: {"read": 1.0} for side in ("base", "candidate", "control")}]
+        allocations = {"read": dict(scratch_peak=0, peak_live=1, payload_peak=0)}
+        markdown = report(dict(
+            revisions={"base": "a", "candidate": "b"}, cpu="cpu", os="os", rounds=rounds,
+            rustc="rustc", target="target", harness_sha256="hash", rustflags={"base": []},
+            allocations={"base": allocations, "candidate": allocations},
+            summary={"read": summarize(rounds, "read")}, simulated_callgrind_per_op={},
+            native_per_op={"base": {"read": events}},
+        ))
+        self.assertIn("| read | base | &lt;not supported&gt; | &lt;not counted&gt; | 0.00 | 12.00 |", markdown)
+        self.assertEqual(events["cycles"], "<not supported>")
+        self.assertEqual(events["instructions"], "<not counted>")
 
     def test_allocation_executable_to_markdown(self):
         raw = output("cargo", "run", "--quiet", "--locked", "-p", "hive-benches",
