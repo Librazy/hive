@@ -47,8 +47,8 @@ def digest(runs):
         for variant, run in runs.items():
             s = run["summary"][case]
             notes = warnings(primary, s)
-            if case.startswith(("clear_", "traverse_")):
-                whole = run["summary"].get("cycle_" + case.split("_")[1])
+            if case.startswith(("clear_", "traverse_", "each_")):
+                whole = run["summary"].get("cycle_" + case.partition("_")[2])
                 if whole and (s["ratio"] - 1) * (whole["ratio"] - 1) < 0:
                     notes.append("opposite to whole cycle")
             flags[case][variant] = notes
@@ -75,7 +75,7 @@ def matrix(args, out):
         for key in ("quick", "counters", "callgrind", "inspect"):
             if getattr(args, key):
                 command.append("--" + key)
-        for key in ("cases", "cpu"):
+        for key in ("cases", "cpu", "study"):
             if getattr(args, key) is not None:
                 command.extend(["--" + key, str(getattr(args, key))])
         env = os.environ.copy()

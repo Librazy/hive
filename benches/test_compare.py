@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import study
 from compare import (Compiler, build_environment, build_outputs, cargo_messages, common_build,
                      common_compiler, harness, main,
                      output, parse_allocations, per_operation, read_profiles, report,
@@ -74,17 +75,95 @@ class ComparisonTests(unittest.TestCase):
 
     def test_native_case_accepts_perf_acknowledgements_with_and_without_nul(self):
         messages = output("cargo", "build", "--locked", "-p", "hive-benches",
-                          "--bench", "operations", "--message-format=json")
+                          "--bench", "operations", "--bench", "study", "--message-format=json")
         binaries, _ = build_outputs(messages)
         with tempfile.TemporaryDirectory() as tmp:
             control, ack = (Path(tmp) / name for name in ("control", "ack"))
-            for reply in (b"ack\n", b"ack\n\0"):
-                with self.subTest(reply=reply):
+            for bench, case in [("operations", "read"), ("study", "erase_pinned_reverse_g64_k4")]:
+                for reply in (b"ack\n", b"ack\n\0"):
                     control.write_bytes(b"")
                     ack.write_bytes(reply * 32)
-                    runs = output(binaries["operations"], "--native-case", "read", control, ack)
+                    runs = output(binaries[bench], "--native-case", case, control, ack)
                     self.assertEqual(runs, "16")
                     self.assertEqual(control.read_bytes(), b"enable\ndisable\n" * 16)
+
+    def test_study_layouts_erase_sweeps_and_scratch(self):
+        cases = parse_allocations(output("cargo", "run", "--quiet", "--locked", "-p", "hive-benches",
+                                         "--bin", "allocations", "--", "--study"))
+        for name, row in cases.items():
+            self.assertGreater(row["operations"], 0, name)
+            self.assertEqual(row["scratch_allocs"], row["scratch_frees"], name)
+            self.assertGreaterEqual(row["peak_live"], row["setup_live"] + row["payload_setup"], name)
+        for kind in ("u8", "u32"):
+            for shape in ("first", "offset", "random", "run"):
+                for holes in (8, 16):
+                    tag = f"{kind}_g128_h{holes}_{shape}_t0"
+                    live = 16 * (128 - holes)
+                    self.assertEqual(cases["clear_" + tag]["operations"], live)
+                    self.assertEqual(cases["each_" + tag]["live_after"], live)
+                    self.assertEqual(cases["clear_" + tag]["live_after"], 0)
+            tail = cases[f"each_{kind}_g240_h15_first_t61"]
+            self.assertEqual(tail["live_after"], 16 * 225 + 61 - 3)
+            self.assertEqual(tail["capacity_after"], 17 * 240)
+        boxed = cases["clear_boxed_g128_h8_first_t0"]
+        self.assertEqual(boxed["payload_frees"], 1920)
+        self.assertEqual(boxed["peak_live"], boxed["setup_live"] + 1920 * 8)
+        for groups in (64, 128, 256, 512):
+            for slots in (4, 4096 // groups):
+                n = groups * slots
+                for order, removed in [("forward", n), ("reverse", n), ("alternate", n // 2),
+                                       ("random", n), ("firstforward", groups), ("firstreverse", groups)]:
+                    samples = [cases[f"erase_{api}_{order}_g{groups}_k{slots}"]
+                               for api in ("raw", "handle", "pinned")]
+                    for row in samples:
+                        self.assertEqual((row["items"], row["operations"], row["live_after"]),
+                                         (n, removed, n - removed))
+                        self.assertEqual(row["setup_live"], samples[0]["setup_live"])
+                        self.assertEqual(row["scratch_bytes"], 0)
+        for removal, kept in [("sparse", 7680), ("dense", 512), ("cluster", 7680)]:
+            for op in ("retain", "mutate", "unique"):
+                row = cases[f"filter_{op}_{removal}"]
+                self.assertEqual((row["operations"], row["live_after"]), (8192, kept))
+                self.assertLessEqual(row["scratch_peak"], row["scratch_bytes"])
+        lines = study.tables(dict(allocations=dict(base=cases, candidate=cases),
+                                  summary={"filter_retain_dense": {}}))
+        storage = cases["filter_retain_dense"]["setup_live"]
+        self.assertIn(f"{storage} → {storage}", lines[-1])
+
+    def test_scanner_patches_only_the_selected_files_on_the_pinned_tree(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("study.subprocess.run") as apply, \
+                patch("study.subprocess.check_output", return_value=b"patch") as diff:
+            root = Path(tmp)
+            with self.assertRaises(ValueError):
+                study.apply_variant(root, "other", "C")
+            study.apply_variant(root, study.REFERENCE, "A")
+            apply.assert_not_called()
+            for variant in ("B", "C"):
+                study.apply_variant(root, study.REFERENCE, variant)
+                args = diff.call_args.args[0]
+                self.assertEqual("src/hive.rs" in args, variant == "C")
+                self.assertIn("src/iter.rs", args)
+                self.assertIn("src/skipfield.rs", args)
+                self.assertEqual(apply.call_args.kwargs["cwd"], root)
+
+    def test_instrumented_pass_checks_drops_and_group_visits(self):
+        rows = {"clear_u8_g128_h8_first_t0": {"operations": 1920},
+                "erase_raw_reverse_g64_k4": {"operations": 256}}
+        for drops, checks, error in [(1920, 2272, None), (1919, 2272, "destructors"),
+                                     (1920, 256, "address check")]:
+            result = subprocess.CompletedProcess(
+                [], 0, "case\n" + "\n".join(rows),
+                f"hive-work [128, 112, 128, 112, 0, 0, {drops}]\n"
+                f"[unrelated cargo output]\nhive-work [0, 0, 0, 0, 0, {checks}, 0]\n")
+            with (self.subTest(drops=drops, checks=checks), patch("study.instrument"),
+                  patch("study.subprocess.run", return_value=result)):
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        study.count_work(Path("."), "C", "release", rows)
+                else:
+                    work = study.count_work(Path("."), "C", "release", rows)
+                    self.assertEqual(work["clear_u8_g128_h8_first_t0"]["mixed_words"], 112)
+                    self.assertEqual(work["erase_raw_reverse_g64_k4"]["group_checks"], 2272)
 
     def test_failed_snapshot_excludes_verbose_cargo_commands(self):
         stderr = ("Running PATH=private-path rustc ...\n"
@@ -160,6 +239,12 @@ class ComparisonTests(unittest.TestCase):
                    summary={"clear_owned": sample(10, 8), "cycle_owned": sample(100, 110)})
         _, flags = digest({"default": run})
         self.assertIn("opposite to whole cycle", flags["clear_owned"]["default"])
+        run["summary"] = {"each_u8_g128_h8_first_t0": sample(10, 8),
+                          "cycle_u8_g128_h8_first_t0": sample(100, 110),
+                          "clear_u8_g128_h8_run_t0": sample(10, 8)}
+        _, flags = digest({"default": run})
+        self.assertIn("opposite to whole cycle", flags["each_u8_g128_h8_first_t0"]["default"])
+        self.assertFalse(flags["clear_u8_g128_h8_run_t0"]["default"])
 
     def test_native_events_distinguish_zero_from_unavailable(self):
         events = parse_stat("400;;cycles:u;10;100\n0;;branch-misses:u\n"
