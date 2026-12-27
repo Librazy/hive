@@ -6,6 +6,18 @@ use hive::allocator::{Allocator, Global};
 use hive::{BlockCapacityLimits, Hive};
 use std::hint::black_box;
 
+mod application;
+use application::{Cycle, Dropped, Owned, Particles, FRAMES, PARTICLES};
+pub use application::{Pattern, Payload, Phase};
+
+// Only the standalone allocation probe tags element-owned storage.
+pub trait Storage: Allocator + Clone {
+    fn payload<T>(f: impl FnOnce() -> T) -> T {
+        f()
+    }
+}
+impl Storage for Global {}
+
 pub const SEED: u64 = 0x52_0067;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,9 +28,11 @@ pub enum Case {
     Read,
     EraseInsert,
     Mixed,
+    Particles(Pattern),
+    Reuse(Phase, Payload),
 }
 
-pub const CASES: [Case; 9] = [
+pub const CASES: [Case; 21] = [
     Case::Reverse(64),
     Case::Reverse(128),
     Case::Reverse(256),
@@ -28,6 +42,18 @@ pub const CASES: [Case; 9] = [
     Case::Read,
     Case::EraseInsert,
     Case::Mixed,
+    Case::Particles(Pattern::Periodic),
+    Case::Particles(Pattern::Random),
+    Case::Particles(Pattern::Clustered),
+    Case::Reuse(Phase::Clear, Payload::Plain),
+    Case::Reuse(Phase::Clear, Payload::Cheap),
+    Case::Reuse(Phase::Clear, Payload::Owned),
+    Case::Reuse(Phase::Traverse, Payload::Plain),
+    Case::Reuse(Phase::Traverse, Payload::Cheap),
+    Case::Reuse(Phase::Traverse, Payload::Owned),
+    Case::Reuse(Phase::Cycle, Payload::Plain),
+    Case::Reuse(Phase::Cycle, Payload::Cheap),
+    Case::Reuse(Phase::Cycle, Payload::Owned),
 ];
 
 fn value(i: usize) -> u64 {
@@ -43,6 +69,8 @@ impl Case {
             Self::Read => "read".into(),
             Self::EraseInsert => "erase_insert".into(),
             Self::Mixed => "mixed".into(),
+            Self::Particles(pattern) => format!("particles_{pattern:?}").to_lowercase(),
+            Self::Reuse(phase, payload) => format!("{phase:?}_{payload:?}").to_lowercase(),
         }
     }
 
@@ -57,15 +85,20 @@ impl Case {
         match self {
             Self::Reverse(groups) => groups * 4,
             Self::Forward => 512 * 4,
+            Self::Particles(_) => PARTICLES,
+            Self::Reuse(..) => 2048,
             _ => 8192,
         }
     }
 
-    // One operation is a visit, read, erase, or erase/reinsert pair.
+    // Application units are complete frames or cycles. Isolated cases
+    // count visits, reads, erasures or erase/reinsert pairs.
     pub fn operations(self) -> usize {
         match self {
             Self::EraseInsert => self.items().div_ceil(10),
             Self::Mixed => self.items() / 2,
+            Self::Particles(_) => FRAMES,
+            Self::Reuse(Phase::Cycle, _) => 1,
             _ => self.items(),
         }
     }
@@ -74,8 +107,21 @@ impl Case {
         self.prepare_in(Global)
     }
 
-    pub fn prepare_in<A: Allocator + Clone>(self, alloc: A) -> Batch<A> {
+    pub fn prepare_in<A: Storage>(self, alloc: A) -> Batch<A> {
         let limits = BlockCapacityLimits::new(self.slots(), self.slots());
+        let state = match self {
+            Self::Particles(pattern) => State::Particles(Particles::new(pattern, limits, alloc)),
+            Self::Reuse(phase, payload) => match payload {
+                Payload::Plain => State::Plain(Cycle::new(phase, self.items(), limits, alloc)),
+                Payload::Cheap => State::Cheap(Cycle::new(phase, self.items(), limits, alloc)),
+                Payload::Owned => State::Owned(Cycle::new(phase, self.items(), limits, alloc)),
+            },
+            _ => State::Basic(self.basic(limits, alloc)),
+        };
+        Batch(Box::new(state))
+    }
+
+    fn basic<A: Storage>(self, limits: BlockCapacityLimits, alloc: A) -> Input<A> {
         let mut hive = Hive::try_new_in(alloc, limits).unwrap();
         let mut pointers = Vec::with_capacity(self.items());
         for i in 0..self.items() {
@@ -85,12 +131,12 @@ impl Case {
             pointers.reverse();
         }
         assert_eq!(hive.capacity(), self.items());
-        Batch(Box::new(Input {
+        Input {
             case: self,
             hive,
             pointers,
             sum: 0,
-        }))
+        }
     }
 }
 
@@ -103,18 +149,51 @@ struct Input<A: Allocator + Clone> {
     sum: u64,
 }
 
-pub struct Batch<A: Allocator + Clone = Global>(Box<Input<A>>);
-pub struct Completed<A: Allocator + Clone = Global>(Box<Input<A>>);
+enum State<A: Storage> {
+    Basic(Input<A>),
+    Particles(Particles<A>),
+    Plain(Cycle<u64, A>),
+    Cheap(Cycle<Dropped, A>),
+    Owned(Cycle<Owned<A>, A>),
+}
 
-impl<A: Allocator + Clone> Batch<A> {
+pub struct Batch<A: Storage = Global>(Box<State<A>>);
+pub struct Completed<A: Storage = Global>(Box<State<A>>);
+
+impl<A: Storage> Batch<A> {
     pub fn run(self) -> Completed<A> {
         let mut input = black_box(self.0);
+        match &mut *input {
+            State::Basic(x) => x.run(),
+            State::Particles(x) => x.run(),
+            State::Plain(x) => x.run(),
+            State::Cheap(x) => x.run(),
+            State::Owned(x) => x.run(),
+        }
+        Completed(black_box(input))
+    }
+}
+
+impl<A: Storage> Completed<A> {
+    pub fn verify(&self) -> (usize, usize) {
+        match &*self.0 {
+            State::Basic(x) => x.verify(),
+            State::Particles(x) => x.verify(),
+            State::Plain(x) => x.verify(),
+            State::Cheap(x) => x.verify(),
+            State::Owned(x) => x.verify(),
+        }
+    }
+}
+
+impl<A: Storage> Input<A> {
+    fn run(&mut self) {
         let Input {
             hive,
             pointers,
             case,
             sum,
-        } = &mut *input;
+        } = self;
         // SAFETY: Each pointer refers to a distinct live element of this
         // hive. Erased slots are never read or erased a second time.
         match case {
@@ -144,17 +223,14 @@ impl<A: Allocator + Clone> Batch<A> {
                     hive.insert(value(pointers.len() + i));
                 }
             }
+            Case::Reuse(..) | Case::Particles(_) => unreachable!(),
         }
-        Completed(black_box(input))
     }
-}
 
-impl<A: Allocator + Clone> Completed<A> {
-    /// Check the result outside the timer and return (live items, retained slots).
-    pub fn verify(&self) -> (usize, usize) {
+    fn verify(&self) -> (usize, usize) {
         let Input {
             case, hive, sum, ..
-        } = &*self.0;
+        } = self;
         let n = case.items();
         match case {
             Case::Reverse(_) | Case::Forward => assert!(hive.is_empty()),
@@ -183,6 +259,7 @@ impl<A: Allocator + Clone> Completed<A> {
                 expected.sort_unstable();
                 assert_eq!(actual, expected);
             }
+            Case::Reuse(..) | Case::Particles(_) => unreachable!(),
         }
         (hive.len(), hive.capacity())
     }
@@ -191,12 +268,20 @@ impl<A: Allocator + Clone> Completed<A> {
 #[test]
 fn operation_counts_and_results() {
     for case in CASES {
+        let units = match case {
+            Case::Particles(_) => 16,
+            Case::Reuse(Phase::Cycle, _) => 1,
+            Case::EraseInsert => 820,
+            Case::Mixed => 4096,
+            _ => case.items(),
+        };
+        assert_eq!(case.operations(), units, "{case:?}");
         let (live, capacity) = case.prepare().run().verify();
         assert_eq!(capacity, case.items());
         assert_eq!(
             live,
             match case {
-                Case::Reverse(_) | Case::Forward => 0,
+                Case::Reverse(_) | Case::Forward | Case::Reuse(Phase::Clear, _) => 0,
                 Case::Retain => case.items() / 2,
                 _ => case.items(),
             }

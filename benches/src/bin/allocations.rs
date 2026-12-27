@@ -3,7 +3,7 @@
 #![cfg_attr(hive_allocator_gate, allow(unused_features), feature(allocator_api))]
 
 use hive::allocator::{AllocError, Allocator, Global};
-use hive_benches::{Case, CASES, SEED};
+use hive_benches::{Case, Storage, CASES, SEED};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::ptr::NonNull;
@@ -21,6 +21,7 @@ struct Counts {
 struct Meter {
     hive: Counts,
     scratch: Counts,
+    payload: Counts,
     peak: usize,
     measuring: bool,
     unmatched_free: bool,
@@ -28,6 +29,7 @@ struct Meter {
 
 thread_local! {
     static METER: Cell<Option<Meter>> = const { Cell::new(None) };
+    static IN_PAYLOAD: Cell<bool> = const { Cell::new(false) };
     static IN_HIVE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -36,10 +38,17 @@ thread_local! {
 fn record(old: usize, new: usize) {
     let Some(mut m) = METER.get() else { return };
     let hive = IN_HIVE.get();
-    if !hive && !m.measuring {
+    let payload = IN_PAYLOAD.get();
+    if !hive && !payload && !m.measuring {
         return;
     }
-    let c = if hive { &mut m.hive } else { &mut m.scratch };
+    let c = if hive {
+        &mut m.hive
+    } else if payload {
+        &mut m.payload
+    } else {
+        &mut m.scratch
+    };
     // Allocator callbacks must never unwind. Diagnose accounting mistakes
     // after leaving the instrumented region.
     m.unmatched_free |= old > c.live;
@@ -48,7 +57,12 @@ fn record(old: usize, new: usize) {
     c.bytes = c.bytes.saturating_add(new);
     c.live = c.live.saturating_sub(old).saturating_add(new);
     c.peak = c.peak.max(c.live);
-    m.peak = m.peak.max(m.hive.live.saturating_add(m.scratch.live));
+    m.peak = m.peak.max(
+        m.hive
+            .live
+            .saturating_add(m.scratch.live)
+            .saturating_add(m.payload.live),
+    );
     METER.set(Some(m));
 }
 
@@ -84,6 +98,14 @@ unsafe impl GlobalAlloc for Measured {
 
 #[derive(Clone)]
 struct Forward;
+impl Storage for Forward {
+    fn payload<T>(f: impl FnOnce() -> T) -> T {
+        IN_PAYLOAD.set(true);
+        let result = f();
+        IN_PAYLOAD.set(false);
+        result
+    }
+}
 
 // SAFETY: Every request is forwarded to Global with the original layout.
 unsafe impl Allocator for Forward {
@@ -101,7 +123,7 @@ unsafe impl Allocator for Forward {
     }
 }
 
-fn measure(case: Case) -> (Counts, Meter, usize, usize) {
+fn measure(case: Case) -> (Meter, Meter, usize, usize) {
     METER.set(Some(Meter::default()));
     let batch = case.prepare_in(Forward);
     let initial = METER.take().unwrap();
@@ -113,7 +135,12 @@ fn measure(case: Case) -> (Counts, Meter, usize, usize) {
             peak: setup.live,
             ..Counts::default()
         },
-        peak: setup.live,
+        payload: Counts {
+            live: initial.payload.live,
+            peak: initial.payload.live,
+            ..Counts::default()
+        },
+        peak: initial.peak,
         measuring: true,
         ..Meter::default()
     }));
@@ -121,17 +148,19 @@ fn measure(case: Case) -> (Counts, Meter, usize, usize) {
     let measured = METER.take().unwrap();
     assert!(!measured.unmatched_free);
     let (live, slots) = completed.verify();
-    (setup, measured, live, slots)
+    (initial, measured, live, slots)
 }
 
 fn main() {
-    println!("case,seed,slots_per_group,items,operations,live_after,capacity_after,setup_allocs,setup_frees,setup_bytes,setup_live,hive_allocs,hive_frees,hive_bytes,hive_live,scratch_allocs,scratch_frees,scratch_bytes,scratch_peak,peak_live");
+    println!("case,seed,slots_per_group,items,operations,live_after,capacity_after,setup_allocs,setup_frees,setup_bytes,setup_live,hive_allocs,hive_frees,hive_bytes,hive_live,scratch_allocs,scratch_frees,scratch_bytes,scratch_peak,peak_live,payload_setup,payload_allocs,payload_frees,payload_bytes,payload_live,payload_peak");
     for case in CASES {
-        let (setup, m, live, slots) = measure(case);
+        let (initial, m, live, slots) = measure(case);
+        let setup = initial.hive;
+        let p = m.payload;
         let h = m.hive;
         let s = m.scratch;
         println!(
-            "{},{SEED},{},{},{},{live},{slots},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{SEED},{},{},{},{live},{slots},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             case.name(),
             case.slots(),
             case.items(),
@@ -148,7 +177,13 @@ fn main() {
             s.frees,
             s.bytes,
             s.peak,
-            m.peak
+            m.peak,
+            initial.payload.live,
+            p.allocs,
+            p.frees,
+            p.bytes,
+            p.live,
+            p.peak
         );
     }
 }
@@ -177,8 +212,11 @@ fn forwarded_and_global_requests_are_counted_once() {
 
 #[test]
 fn separates_setup_from_scratch_and_teardown() {
+    use hive_benches::{Payload, Phase};
+
     for case in CASES {
-        let (setup, m, _, _) = measure(case);
+        let (initial, m, _, _) = measure(case);
+        let setup = initial.hive;
         assert!(setup.live > 0, "{case:?}");
         assert_eq!(m.hive.allocs, 0, "{case:?}");
         assert_eq!(m.hive.frees, 0, "{case:?}");
@@ -187,6 +225,24 @@ fn separates_setup_from_scratch_and_teardown() {
         }
         assert_eq!(m.scratch.allocs, m.scratch.frees, "{case:?}");
         assert_eq!(m.scratch.live, 0, "{case:?}");
-        assert_eq!(m.peak, setup.live + m.scratch.peak, "{case:?}");
+        assert_eq!(
+            m.peak,
+            setup.live + m.scratch.peak + m.payload.peak,
+            "{case:?}"
+        );
+        let n = case.items();
+        let bytes = n * std::mem::size_of::<u64>();
+        let expected = match case {
+            Case::Reuse(Phase::Clear, Payload::Owned) => (bytes, 0, n, 0, bytes),
+            Case::Reuse(Phase::Traverse, Payload::Owned) => (bytes, 0, 0, bytes, bytes),
+            Case::Reuse(Phase::Cycle, Payload::Owned) => (0, 2 * n, n, bytes, bytes),
+            _ => (0, 0, 0, 0, 0),
+        };
+        let p = m.payload;
+        assert_eq!(
+            (initial.payload.live, p.allocs, p.frees, p.live, p.peak),
+            expected,
+            "{case:?}"
+        );
     }
 }

@@ -23,12 +23,18 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(set(cases), {
             "reverse_64", "reverse_128", "reverse_256", "reverse_512", "forward_512",
             "retain_half", "read", "erase_insert", "mixed",
+            "particles_periodic", "particles_random", "particles_clustered",
+            "clear_plain", "clear_cheap", "clear_owned",
+            "traverse_plain", "traverse_cheap", "traverse_owned",
+            "cycle_plain", "cycle_cheap", "cycle_owned",
         })
         columns = {
             "seed", "slots_per_group", "items", "operations", "live_after", "capacity_after",
             "setup_allocs", "setup_frees", "setup_bytes", "setup_live", "hive_allocs",
             "hive_frees", "hive_bytes", "hive_live", "scratch_allocs", "scratch_frees",
             "scratch_bytes", "scratch_peak", "peak_live",
+            "payload_setup", "payload_allocs", "payload_frees", "payload_bytes",
+            "payload_live", "payload_peak",
         }
         for name, row in cases.items():
             self.assertEqual(set(row), columns, name)
@@ -42,7 +48,7 @@ class ComparisonTests(unittest.TestCase):
             summary={name: summarize(rounds, name) for name in cases},
         ))
         for name, row in cases.items():
-            line, = [s for s in markdown.splitlines() if s.startswith(f"| {name} |")]
+            line = next(s for s in markdown.splitlines() if s.startswith(f"| {name} |"))
             peak = row["scratch_peak"]
             self.assertTrue(line.endswith(f"| {peak} → {peak} |"), line)
 
