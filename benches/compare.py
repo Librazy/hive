@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import platform
 from statistics import geometric_mean
@@ -16,6 +17,7 @@ from typing import NamedTuple
 import zipfile
 
 from diagnostics import inspect_binary, profiles, sha256
+from sensitivity import matrix
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,7 +28,7 @@ def output(*cmd, cwd=ROOT, **kwargs):
 
 
 def harness():
-    paths = ["benches/diagnostics.py", "benches/Cargo.toml",
+    paths = ["benches/diagnostics.py", "benches/sensitivity.py", "benches/Cargo.toml",
              "benches/build.rs", "benches/operations.rs", "benches/common.rs",
              "benches/comparison.rs", "benches/gungraun_comparison.rs", "benches/compare.py"]
     paths.extend(p.relative_to(ROOT).as_posix() for p in (ROOT / "benches/src").rglob("*.rs"))
@@ -40,7 +42,7 @@ def harness():
 def build_environment():
     keys = {
         "HIVE_DISABLE_OPTIMIZED_TRAVERSAL", "HIVE_DISABLE_ALLOCATOR_EXT",
-        "HIVE_DISABLE_BENCH_ALLOCATOR_GATE", "RUSTFLAGS", "RUSTUP_TOOLCHAIN",
+        "HIVE_BENCH_NOINLINE", "HIVE_DISABLE_BENCH_ALLOCATOR_GATE", "RUSTFLAGS", "RUSTUP_TOOLCHAIN",
         "RUSTC", "RUSTC_BOOTSTRAP", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
         "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER",
         "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET",
@@ -309,6 +311,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--quick", action="store_true", help="short smoke measurements")
     parser.add_argument("--profile", choices=["release", "bench"], default="release")
+    parser.add_argument("--vary", help="compare default with comma-separated one-factor variants")
+    parser.add_argument("--cases", help="comma-separated exact case names for native timings")
     parser.add_argument("--inspect", action="store_true", help="keep binaries and objdump output")
     parser.add_argument("--callgrind", action="store_true", help="also profile under Linux")
     args = parser.parse_args()
@@ -318,6 +322,9 @@ def main():
         parser.error("--callgrind requires Linux")
     parent = snapshot_parent()
     out = args.out.resolve()
+    if args.vary:
+        matrix(args, out)
+        return
     out.mkdir(parents=True)
     files = harness()
     digest = hashlib.sha256()
@@ -366,6 +373,12 @@ def main():
             for side in revisions:
                 data["simulated_callgrind_per_op"][side] = callgrind(
                     Path(tmp) / side, out / "callgrind" / side, base, args.profile)
+        if args.cases:
+            selected = args.cases.split(",")
+            if set(selected) - base.keys():
+                parser.error(f"unknown cases: {set(selected) - base.keys()}")
+            base = {name: base[name] for name in selected}
+            flags.append("^operations/(" + "|".join(map(re.escape, base)) + ")$")
         data["affinity"] = pin(args.cpu)
         for number in range(1, args.rounds + 1):
             schedule = round_schedule(number, binaries)

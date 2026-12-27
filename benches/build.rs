@@ -38,6 +38,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP");
     println!("cargo:rerun-if-env-changed=HIVE_DISABLE_BENCH_ALLOCATOR_GATE");
     println!("cargo:rustc-check-cfg=cfg(hive_allocator_gate)");
+    println!("cargo:rustc-check-cfg=cfg(hive_bench_noinline)");
+    println!("cargo:rerun-if-env-changed=HIVE_BENCH_NOINLINE");
+    if env::var_os("HIVE_BENCH_NOINLINE").as_deref() == Some(OsStr::new("1")) {
+        println!("cargo:rustc-cfg=hive_bench_noinline");
+    }
     record_compiler();
 
     // Cargo's own -Zallow-features is absent from CARGO_ENCODED_RUSTFLAGS.
