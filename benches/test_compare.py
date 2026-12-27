@@ -19,6 +19,20 @@ from sensitivity import digest, overrides, warnings
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_native_case_accepts_perf_acknowledgements_with_and_without_nul(self):
+        messages = output("cargo", "build", "--locked", "-p", "hive-benches",
+                          "--bench", "operations", "--message-format=json")
+        binaries, _ = build_outputs(messages)
+        with tempfile.TemporaryDirectory() as tmp:
+            control, ack = (Path(tmp) / name for name in ("control", "ack"))
+            for reply in (b"ack\n", b"ack\n\0"):
+                with self.subTest(reply=reply):
+                    control.write_bytes(b"")
+                    ack.write_bytes(reply * 32)
+                    runs = output(binaries["operations"], "--native-case", "read", control, ack)
+                    self.assertEqual(runs, "16")
+                    self.assertEqual(control.read_bytes(), b"enable\ndisable\n" * 16)
+
     def test_failed_snapshot_excludes_verbose_cargo_commands(self):
         stderr = ("Running PATH=private-path rustc ...\n"
                   "Caused by:\n  process didn't exit successfully: PATH=private-path rustc ...\n")
