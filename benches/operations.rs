@@ -34,24 +34,9 @@ fn main() {
 }
 
 fn native_case() {
-    use std::fs::File;
-    use std::io::{BufRead, BufReader, Write};
-    let mut args = std::env::args().skip(2);
-    let name = args.next().unwrap();
+    let name = std::env::args().nth(2).unwrap();
     let case = CASES.into_iter().find(|case| case.name() == name).unwrap();
-    let mut control = File::options()
-        .write(true)
-        .open(args.next().unwrap())
-        .unwrap();
-    let mut ack = BufReader::new(File::open(args.next().unwrap()).unwrap());
-    let mut line = String::with_capacity(16);
-    let mut signal = |command: &[u8]| {
-        control.write_all(command).unwrap();
-        line.clear();
-        ack.read_line(&mut line).unwrap();
-        // perf can write "ack\n\0". The NUL remains for the next read_line.
-        assert_eq!(line.trim_start_matches('\0').trim(), "ack");
-    };
+    let mut signal = hive_benches::perf_control();
     case.prepare().run().verify();
     const RUNS: usize = 16;
     for _ in 0..RUNS {

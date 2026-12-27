@@ -20,6 +20,25 @@ impl Storage for Global {}
 
 pub const SEED: u64 = 0x52_0067;
 
+pub fn perf_control() -> impl FnMut(&[u8]) {
+    use std::fs::File;
+    use std::io::{BufRead, BufReader, Write};
+    let mut args = std::env::args().skip(3);
+    let mut control = File::options()
+        .write(true)
+        .open(args.next().unwrap())
+        .unwrap();
+    let mut ack = BufReader::new(File::open(args.next().unwrap()).unwrap());
+    let mut line = String::with_capacity(16);
+    move |command| {
+        control.write_all(command).unwrap();
+        line.clear();
+        ack.read_line(&mut line).unwrap();
+        // perf can write "ack\n\0". The NUL remains for the next read_line.
+        assert_eq!(line.trim_start_matches('\0').trim(), "ack");
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Case {
     Reverse(usize),
