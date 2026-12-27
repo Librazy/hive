@@ -17,7 +17,7 @@ import tempfile
 from typing import NamedTuple
 import zipfile
 
-from diagnostics import counters, inspect_binary, profiles, sha256
+from diagnostics import EVENTS, counters, inspect_binary, profiles, sha256
 from sensitivity import matrix
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -297,7 +297,8 @@ def report(data):
         for name in data["summary"]:
             for side, entries in data["native_per_op"].items():
                 # Markdown treats perf statuses like <not counted> as HTML tags.
-                cells = [f"{v:.2f}" if isinstance(v, float) else escape(v) for v in entries[name].values()]
+                values = (entries[name][event] for event in EVENTS)
+                cells = [f"{v:.2f}" if isinstance(v, (int, float)) else escape(v) for v in values]
                 lines.append(f"| {name} | {side} | " + " | ".join(cells) + " |")
     profiles = data["simulated_callgrind_per_op"]
     if profiles:

@@ -180,9 +180,21 @@ class ComparisonTests(unittest.TestCase):
         rows = "400;;cpu_core/cycles/u;5;50\n200;;cpu_atom/cycles/u;5;50"
         self.assertEqual(parse_stat(rows, 10)["cycles"], "unavailable (multiple PMU counts)")
 
+    def test_arm_perf_preserves_distinct_statuses_in_either_order(self):
+        rows = ["400;;armv8_pmuv3_0/cycles/u", "120;;armv8_cortex_a78/instructions/u",
+                "0;;apple_firestorm_pmu/branch-misses/u", "900;;armv8_pmuv3_0/other/u",
+                "<not counted>;;cpu_core/cache-misses/u", "<not supported>;;cpu_atom/cache-misses/u"]
+        for order in (rows, reversed(rows)):
+            self.assertEqual(parse_stat("\n".join(order), 10), {
+                "cycles": 40, "instructions": 12, "branch-misses": 0,
+                "cache-misses": "<not counted> / <not supported>",
+            })
+
     def test_report_preserves_perf_statuses_as_visible_text(self):
         events = parse_stat("<not supported>;;cycles:u\n<not counted>;;instructions:u\n"
                             "0;;branch-misses:u\n120;;cache-misses:u", 10)
+        events["branch-misses"] = 0
+        events = json.loads(json.dumps(events, sort_keys=True))
         rounds = [{side: {"read": 1.0} for side in ("base", "candidate", "control")}]
         allocations = {"read": dict(scratch_peak=0, peak_live=1, payload_peak=0)}
         markdown = report(dict(

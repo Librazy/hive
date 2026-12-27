@@ -240,7 +240,8 @@ perf control FIFOs to enable and disable counting around 16 prepared batches.
 Counts per unit include user-space control overhead. Very short batches
 can be dominated by this overhead. Check the perf logs for scaling and
 unavailable events. On hybrid CPUs the parser keeps the numeric reading when
-the other PMU reports no count. If multiple PMUs report scaled counts for the
+the other PMU reports no count. If no PMU reports a number, the report shows
+each distinct status in alphabetical order. If multiple PMUs report scaled counts for the
 same event, the report marks it unavailable and leaves the readings in the log.
 Unsupported hosts or missing events are marked explicitly.
 Native counts, simulated events and allocation records have separate fields.
