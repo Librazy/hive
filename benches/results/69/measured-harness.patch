@@ -17,6 +17,32 @@
 -def snapshot(directory, sha, files, profile, suite=None, variant=None):
 -    extract_sources(directory, sha)
      for name, data in files.items():
+@@ -265,8 +258,6 @@
+
+-def per_operation(raw, count, *, region=None):
++def per_operation(raw, count):
+     fields = {line.split(":")[0]: line.split()[1:] for line in raw.splitlines()
+               if line.startswith(("events:", "totals:"))}
+-    counters = dict(zip(fields.get("events", ()), map(int, fields.get("totals", ()))))
+-    if region is not None and counters.get("Ir", 0) <= 0:
+-        raise ValueError(f"{region}: missing Callgrind region, use --profile bench and retain symbols")
++    counters = dict(zip(fields["events"], map(int, fields["totals"])))
+     return {"instructions": counters["Ir"] / count, "reads": counters["Dr"] / count,
+@@ -362,10 +353,2 @@
+         parser.error(f"--out already exists: {out}")
+-    pair = args.study if args.study and args.study != "baseline" else None
+-    if pair and pair != "AA":
+-        for ref in (study.SCANNER, study.SCANNER + "^"):
+-            try:
+-                output("git", "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+-            except subprocess.CalledProcessError:
+-                parser.error(f"missing scanner revision {ref}. Fetch #17 and its parent with "
+-                             "git fetch origin refs/pull/17/head (include history in shallow clones)")
+     if args.vary is not None:
+@@ -380,2 +363,3 @@
+                  for side, ref in [("base", args.base), ("candidate", args.candidate)]}
++    pair = args.study if args.study and args.study != "baseline" else None
+     if pair and set(revisions.values()) != {study.REFERENCE}:
 --- a/benches/src/bin/allocations.rs
 +++ b/benches/src/bin/allocations.rs
 @@ -187,3 +187,3 @@
@@ -24,6 +50,33 @@
 -            let (live, slots) = case.run_in(Forward, &mut probe);
 +            let (live, slots) = case.run(Forward, &mut probe);
              row(
+@@ -249,17 +249,2 @@
+ #[test]
+-fn pinned_storage_survives_the_measurement_boundary() {
+-    METER.set(Some(Meter::default()));
+-    let metadata = Forward::global_hive(|| std::hint::black_box(Box::new(42_u64)));
+-    let mut probe = Probe::default();
+-    probe.measure(|| {
+-        Forward::global_hive(|| drop(metadata));
+-        drop(std::hint::black_box(Box::new(0_u8)));
+-    });
+-    assert_eq!(probe.initial.hive.live, 8);
+-    assert_eq!(probe.measured.hive.frees, 1);
+-    assert_eq!(probe.measured.hive.live, 0);
+-    assert_eq!(probe.measured.scratch.bytes, 1);
+-}
+-
+-#[test]
+ fn measured_peak_excludes_payloads_freed_during_setup() {
+--- a/benches/src/lib.rs
++++ b/benches/src/lib.rs
+@@ -15,4 +15,4 @@
+ pub trait Storage: Allocator + Clone {
+-    // Pinned access uses Global even in the probe. Tag insertions and
+-    // erasures, keeping allocation of the handle vectors outside the tag.
++    // Pinned access uses Global even in the probe. Only wrap insertions,
++    // after the handle vector has been fully reserved.
+     fn global_hive<T>(f: impl FnOnce() -> T) -> T {
 --- a/benches/src/study.rs
 +++ b/benches/src/study.rs
 @@ -4,3 +4,3 @@
@@ -41,6 +94,40 @@
 -    pub fn run_in<A: Storage>(&self, alloc: A, window: &mut impl Window) -> (usize, usize) {
 +    pub fn run<A: Storage>(&self, alloc: A, window: &mut impl Window) -> (usize, usize) {
          let slots = self.slots as u16;
+@@ -269,3 +264,3 @@
+                 }
+-                match access {
++                let hive = match access {
+                     Access::Raw => {
+@@ -277,10 +272,11 @@
+                         });
+-                        self.verify_erase(&h, order)
++                        return self.verify_erase(&h, order);
+                     }
+                     Access::Handle => {
+-                        let mut h = Hive::try_new_in(alloc, limits).unwrap();
++                        let mut h = Hive::try_new(limits).unwrap();
+                         let mut view = h.stable_access();
+-                        let handles = (0..self.items).map(|i| view.insert(i)).collect();
++                        let mut handles = Vec::with_capacity(self.items);
++                        A::global_hive(|| handles.extend((0..self.items).map(|i| view.insert(i))));
+                         erase_ordered(handles, ids, window, |handle| view.erase(handle).unwrap());
+-                        self.verify_erase(&h, order)
++                        h
+                     }
+@@ -291,8 +287,7 @@
+                         A::global_hive(|| handles.extend((0..self.items).map(|i| view.insert(i))));
+-                        erase_ordered(handles, ids, window, |handle| {
+-                            A::global_hive(|| view.erase(handle).unwrap())
+-                        });
+-                        self.verify_erase(&h.into_hive(), order)
++                        erase_ordered(handles, ids, window, |handle| view.erase(handle).unwrap());
++                        h.into_hive()
+                     }
+-                }
++                };
++                self.verify_erase(&hive, order)
+             }
 --- a/benches/study.py
 +++ b/benches/study.py
 @@ -27,4 +27,3 @@
@@ -49,6 +136,43 @@
 -                   input=patch, cwd=directory, check=True)
 +    subprocess.run(["git", "apply", "--no-index", "-"], input=patch, cwd=directory, check=True)
 
+@@ -38,3 +37,3 @@
+     # silently return zero when the implementation has changed.
+-    def edit(name, before, after, occurrences=1, *, limit=-1):
++    def edit(name, before, after, occurrences=1):
+         path = root / name
+@@ -43,3 +42,3 @@
+             raise ValueError(f"unexpected instrumentation site in {name}: {before}")
+-        path.write_text(src.replace(before, after, limit), encoding="utf-8", newline="\n")
++        path.write_text(src.replace(before, after), encoding="utf-8", newline="\n")
+
+@@ -47,3 +46,2 @@
+         lib.write("""
+-#[doc(hidden)]
+ pub mod study_work {
+@@ -62,10 +60,8 @@
+     # Count nonzero advances, including a leading erased run. Holes consumed
+-    # directly by a mixed word do not cause an additional jump. In A the third
+-    # match belongs to DropGuard, outside the two scanner sites shared with B/C.
++    # directly by a mixed word do not cause an additional jump.
+     site = "index += group.skipfield_at(index) as usize;"
+     edit(scanner, site, "if group.skipfield_at(index) != 0 { crate::study_work::count(2); } " + site,
+-         3 if variant == "A" else 2, limit=2)
++         3 if variant == "A" else 2)
+     site = "let start = front.index;"
+-    edit("src/iter.rs", site, site +
+-         " if start > 0 && start == group.skipfield_at(0) as usize { crate::study_work::count(2); }")
++    edit("src/iter.rs", site, site + " if start > 0 && group.skipfield_at(0) != 0 { crate::study_work::count(2); }")
+     if variant == "C":
+@@ -133,4 +129,6 @@
+                         binary, "--profile-case", name], check=True)
+-        raw = dest.read_text(encoding="utf-8", errors="replace")
+-        result[name] = per_operation(raw, row["operations"], region=name)
++        counts = per_operation(dest.read_text(encoding="utf-8", errors="replace"), row["operations"])
++        if counts["instructions"] <= 0:
++            raise ValueError(f"{name}: missing Callgrind region, use --profile bench")
++        result[name] = counts
+     return result
 --- a/benches/study.rs
 +++ b/benches/study.rs
 @@ -1,2 +1,3 @@
