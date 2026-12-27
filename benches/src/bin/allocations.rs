@@ -247,6 +247,21 @@ fn row(
 }
 
 #[test]
+fn pinned_storage_survives_the_measurement_boundary() {
+    METER.set(Some(Meter::default()));
+    let metadata = Forward::global_hive(|| std::hint::black_box(Box::new(42_u64)));
+    let mut probe = Probe::default();
+    probe.measure(|| {
+        Forward::global_hive(|| drop(metadata));
+        drop(std::hint::black_box(Box::new(0_u8)));
+    });
+    assert_eq!(probe.initial.hive.live, 8);
+    assert_eq!(probe.measured.hive.frees, 1);
+    assert_eq!(probe.measured.hive.live, 0);
+    assert_eq!(probe.measured.scratch.bytes, 1);
+}
+
+#[test]
 fn measured_peak_excludes_payloads_freed_during_setup() {
     METER.set(Some(Meter::default()));
     IN_HIVE.set(true);
