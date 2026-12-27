@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import study
 from compare import (Compiler, build_environment, build_outputs, cargo_messages, common_build,
-                     common_compiler, harness, main,
+                     common_compiler, extract_sources, harness, main,
                      output, parse_allocations, per_operation, read_profiles, report,
                      round_schedule, snapshot, snapshot_parent, summarize)
 from diagnostics import parse_stat, profiles
@@ -129,6 +129,16 @@ class ComparisonTests(unittest.TestCase):
                                   summary={"filter_retain_dense": {}}))
         storage = cases["filter_retain_dense"]["setup_live"]
         self.assertIn(f"{storage} → {storage}", lines[-1])
+
+    def test_archive_keeps_committed_line_endings_with_autocrlf(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="true"
+        ):
+            root = Path(tmp)
+            extract_sources(root, "HEAD")
+            for name in ("src/iter.rs", "src/skipfield.rs", "src/hive.rs"):
+                committed = subprocess.check_output(["git", "show", "HEAD:" + name], cwd=study.ROOT)
+                self.assertEqual((root / name).read_bytes(), committed)
 
     def test_scanner_patches_only_the_selected_files_on_the_pinned_tree(self):
         with tempfile.TemporaryDirectory() as tmp, patch("study.subprocess.run") as apply, \

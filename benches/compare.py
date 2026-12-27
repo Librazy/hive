@@ -105,12 +105,19 @@ def common_compiler(base, candidate):
     return base
 
 
-def snapshot(directory, sha, files, profile, suite=None, variant=None):
-    archive = subprocess.check_output(["git", "archive", "--format=zip", sha], cwd=ROOT)
+def extract_sources(directory, sha):
+    # The scanner diff uses committed line endings. The temporary directory
+    # used by git apply does not inherit this checkout's core.autocrlf.
+    archive = subprocess.check_output(
+        ["git", "-c", "core.autocrlf=false", "archive", "--format=zip", sha], cwd=ROOT)
     with zipfile.ZipFile(io.BytesIO(archive)) as tree:
         for name in tree.namelist():
             if not name.startswith("benches/"):
                 tree.extract(name, directory)
+
+
+def snapshot(directory, sha, files, profile, suite=None, variant=None):
+    extract_sources(directory, sha)
     for name, data in files.items():
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True)
