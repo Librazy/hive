@@ -15,6 +15,7 @@ from compare import (Compiler, build_environment, build_outputs, cargo_messages,
                      output, parse_allocations, per_operation, read_profiles, report,
                      round_schedule, snapshot, snapshot_parent, summarize)
 from diagnostics import profiles
+from sensitivity import digest, overrides, warnings
 
 
 class ComparisonTests(unittest.TestCase):
@@ -69,6 +70,29 @@ class ComparisonTests(unittest.TestCase):
                     common_build(dict(base=base, candidate=dict(base, profiles=actual)))
         with self.assertRaisesRegex(ValueError, "incomplete Cargo profile"):
             profiles(messages, "")
+
+    def test_variants_change_one_factor(self):
+        flags = ["-C", "link-args=-L/a b"]
+        self.assertEqual(overrides("native", "release", flags),
+                         {"CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags + ["-Ctarget-cpu=native"])})
+        self.assertEqual(overrides("opt=s", "release", flags), {"CARGO_PROFILE_RELEASE_OPT_LEVEL": "s"})
+        self.assertEqual(overrides("lto=fat", "bench", flags), {"CARGO_PROFILE_BENCH_LTO": "fat"})
+        for variant in ["toolchain=1.100.1", "toolchain=nightly-2026-08-27", "align=5", "noinline"]:
+            self.assertEqual(len(overrides(variant, "release", flags)), 1)
+        for invalid in ["toolchain=nightly", "../align", "opt=1"]:
+            with self.assertRaises(ValueError):
+                overrides(invalid, "release", flags)
+
+    def test_interpret_pair_with_absolute_costs(self):
+        def sample(a, b):
+            return dict(ratio=b/a, base_ns=a, candidate_ns=b, paired_ratios=[b/a], aa_ratios=[1])
+        self.assertIn("direction reversed", warnings(sample(10, 12), sample(11, 10)))
+        self.assertIn("slower baseline", warnings(sample(10, 12), sample(11, 12))[0])
+        self.assertEqual(warnings(sample(10, 12), sample(10, 11)), [])
+        run = dict(cpu="CPU", os="OS", target="target",
+                   summary={"clear_owned": sample(10, 8), "cycle_owned": sample(100, 110)})
+        _, flags = digest({"default": run})
+        self.assertIn("opposite to whole cycle", flags["clear_owned"]["default"])
 
     def test_allocation_executable_to_markdown(self):
         raw = output("cargo", "run", "--quiet", "--locked", "-p", "hive-benches",

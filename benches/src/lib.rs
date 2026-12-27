@@ -161,6 +161,7 @@ pub struct Batch<A: Storage = Global>(Box<State<A>>);
 pub struct Completed<A: Storage = Global>(Box<State<A>>);
 
 impl<A: Storage> Batch<A> {
+    #[cfg_attr(hive_bench_noinline, inline(never))]
     pub fn run(self) -> Completed<A> {
         let mut input = black_box(self.0);
         match &mut *input {
