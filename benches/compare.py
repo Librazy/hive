@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+from html import escape
 import io
 import json
 import os
@@ -16,7 +17,7 @@ import tempfile
 from typing import NamedTuple
 import zipfile
 
-from diagnostics import inspect_binary, profiles, sha256
+from diagnostics import counters, inspect_binary, profiles, sha256
 from sensitivity import matrix
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -289,6 +290,15 @@ def report(data):
         a, b = (side[name] for side in data["allocations"].values())
         lines.append(f"| {name} | {s['base_ops_s']:.1f} → {s['candidate_ops_s']:.1f} | "
                      f"{a['peak_live']} → {b['peak_live']} | {a['payload_peak']} → {b['payload_peak']} |")
+    if "native_per_op" in data:
+        lines += ["", "Native user-space events per operation (separate perf run)", "",
+                  "| Case | Build | Cycles | Instructions | Branch misses | Cache misses |",
+                  "|---|---|---:|---:|---:|---:|"]
+        for name in data["summary"]:
+            for side, entries in data["native_per_op"].items():
+                # Markdown treats perf statuses like <not counted> as HTML tags.
+                cells = [f"{v:.2f}" if isinstance(v, float) else escape(v) for v in entries[name].values()]
+                lines.append(f"| {name} | {side} | " + " | ".join(cells) + " |")
     profiles = data["simulated_callgrind_per_op"]
     if profiles:
         lines += ["", "Simulated Callgrind events per operation, base → candidate", "",
@@ -314,6 +324,7 @@ def main():
     parser.add_argument("--vary", help="compare default with comma-separated one-factor variants")
     parser.add_argument("--cases", help="comma-separated exact case names for native timings")
     parser.add_argument("--inspect", action="store_true", help="keep binaries and objdump output")
+    parser.add_argument("--counters", action="store_true", help="request optional Linux perf events")
     parser.add_argument("--callgrind", action="store_true", help="also profile under Linux")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
@@ -380,6 +391,9 @@ def main():
             base = {name: base[name] for name in selected}
             flags.append("^operations/(" + "|".join(map(re.escape, base)) + ")$")
         data["affinity"] = pin(args.cpu)
+        if args.counters:
+            data["native_per_op"] = {side: counters(path, out / f"perf-{side}", base)
+                                     for side, path in binaries.items()}
         for number in range(1, args.rounds + 1):
             schedule = round_schedule(number, binaries)
             print(f"Round {number}: {' → '.join(schedule)}", flush=True)

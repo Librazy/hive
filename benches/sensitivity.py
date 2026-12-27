@@ -72,7 +72,7 @@ def matrix(args, out):
         refs = ([args.base, args.candidate] if not runs else list(runs["default"]["revisions"].values()))
         command = [sys.executable, "-B", str(Path(__file__).with_name("compare.py")),
                    *refs, "--out", str(folder), "--profile", args.profile, "--rounds", str(args.rounds)]
-        for key in ("quick", "callgrind", "inspect"):
+        for key in ("quick", "counters", "callgrind", "inspect"):
             if getattr(args, key):
                 command.append("--" + key)
         for key in ("cases", "cpu"):
