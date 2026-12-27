@@ -479,6 +479,23 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             per_operation("events: Ir Dr Dw\ntotals: 100 40 20\n", 10)
 
+    def test_study_callgrind_reports_unentered_region(self):
+        cases = {"scan": {"operations": 8}}
+        for totals in ("", "totals:", "totals: 0", "totals: 0 0 0 0 0", "totals: 64 32 16 8 0"):
+            with self.subTest(totals=totals), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / "profiles"
+
+                def dump(*args, **kwargs):
+                    (folder / "scan.out").write_text("events: Ir Dr Dw Bc Bi\n" + totals, encoding="utf-8")
+
+                with patch("study.subprocess.run", side_effect=dump):
+                    if totals.startswith("totals: 64"):
+                        result = study.profile_cases("study", folder, cases, per_operation)
+                        self.assertEqual(result["scan"]["instructions"], 8)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "scan: missing Callgrind region"):
+                            study.profile_cases("study", folder, cases, per_operation)
+
     def test_profiles_must_cover_every_case_after_staging(self):
         cases = {"read": {"operations": 8}}
         with tempfile.TemporaryDirectory() as tmp:

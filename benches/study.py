@@ -131,10 +131,8 @@ def profile_cases(binary, folder, cases, per_operation):
                         "--toggle-collect=hive_study_region", "--branch-sim=yes", "--cache-sim=yes",
                         f"--callgrind-out-file={dest}", f"--log-file={folder / (name + '.log')}",
                         binary, "--profile-case", name], check=True)
-        counts = per_operation(dest.read_text(encoding="utf-8", errors="replace"), row["operations"])
-        if counts["instructions"] <= 0:
-            raise ValueError(f"{name}: missing Callgrind region, use --profile bench")
-        result[name] = counts
+        raw = dest.read_text(encoding="utf-8", errors="replace")
+        result[name] = per_operation(raw, row["operations"], region=name)
     return result
 
 

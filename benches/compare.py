@@ -263,10 +263,12 @@ def read_profiles(folder, cases):
     return result
 
 
-def per_operation(raw, count):
+def per_operation(raw, count, *, region=None):
     fields = {line.split(":")[0]: line.split()[1:] for line in raw.splitlines()
               if line.startswith(("events:", "totals:"))}
-    counters = dict(zip(fields["events"], map(int, fields["totals"])))
+    counters = dict(zip(fields.get("events", ()), map(int, fields.get("totals", ()))))
+    if region is not None and counters.get("Ir", 0) <= 0:
+        raise ValueError(f"{region}: missing Callgrind region, use --profile bench and retain symbols")
     return {"instructions": counters["Ir"] / count, "reads": counters["Dr"] / count,
             "writes": counters["Dw"] / count, "branches": (counters["Bc"] + counters["Bi"]) / count}
 
