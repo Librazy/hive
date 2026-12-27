@@ -65,7 +65,7 @@ def matrix(args, out):
         raise ValueError("duplicate variants")
     for variant in variants:
         overrides(variant, args.profile, [])
-    out.mkdir(parents=True)
+    # The default comparison creates the parent after it validates case names.
     runs = {}
     for variant in ["default", *variants]:
         folder = out / variant
@@ -82,7 +82,10 @@ def matrix(args, out):
         if runs:
             env.update(overrides(variant, args.profile, runs["default"]["rustflags"]["base"]))
         print(f"Build {variant}", flush=True)
-        subprocess.run(command, env=env, check=True)
+        try:
+            subprocess.run(command, env=env, check=True)
+        except subprocess.CalledProcessError as error:
+            raise SystemExit(error.returncode) from None
         run = json.loads((folder / "comparison.json").read_text(encoding="utf-8"))
         if runs:
             first = runs["default"]
