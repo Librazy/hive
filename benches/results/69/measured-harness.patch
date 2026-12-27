@@ -1,0 +1,75 @@
+--- a/benches/compare.py
++++ b/benches/compare.py
+@@ -107,7 +107,4 @@
+
+-def extract_sources(directory, sha):
+-    # The scanner diff uses committed line endings. The temporary directory
+-    # used by git apply does not inherit this checkout's core.autocrlf.
+-    archive = subprocess.check_output(
+-        ["git", "-c", "core.autocrlf=false", "archive", "--format=zip", sha], cwd=ROOT)
++def snapshot(directory, sha, files, profile, suite=None, variant=None):
++    archive = subprocess.check_output(["git", "archive", "--format=zip", sha], cwd=ROOT)
+     with zipfile.ZipFile(io.BytesIO(archive)) as tree:
+@@ -116,6 +113,2 @@
+                 tree.extract(name, directory)
+-
+-
+-def snapshot(directory, sha, files, profile, suite=None, variant=None):
+-    extract_sources(directory, sha)
+     for name, data in files.items():
+--- a/benches/src/bin/allocations.rs
++++ b/benches/src/bin/allocations.rs
+@@ -187,3 +187,3 @@
+             METER.set(Some(Meter::default()));
+-            let (live, slots) = case.run_in(Forward, &mut probe);
++            let (live, slots) = case.run(Forward, &mut probe);
+             row(
+--- a/benches/src/study.rs
++++ b/benches/src/study.rs
+@@ -4,3 +4,3 @@
+     application::{Item, Owned},
+-    BlockCapacityLimits, Global, Hive, Storage, SEED,
++    BlockCapacityLimits, Hive, Storage, SEED,
+ };
+@@ -207,8 +207,3 @@
+ impl Study {
+-    // Keep the potentially unstable Global in the allocator-gated library.
+-    pub fn run(&self, window: &mut impl Window) -> (usize, usize) {
+-        self.run_in(Global, window)
+-    }
+-
+-    pub fn run_in<A: Storage>(&self, alloc: A, window: &mut impl Window) -> (usize, usize) {
++    pub fn run<A: Storage>(&self, alloc: A, window: &mut impl Window) -> (usize, usize) {
+         let slots = self.slots as u16;
+--- a/benches/study.py
++++ b/benches/study.py
+@@ -27,4 +27,3 @@
+          "--src-prefix=a/", "--dst-prefix=b/", SCANNER + "^", SCANNER, "--", *paths], cwd=ROOT)
+-    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index", "-"],
+-                   input=patch, cwd=directory, check=True)
++    subprocess.run(["git", "apply", "--no-index", "-"], input=patch, cwd=directory, check=True)
+
+--- a/benches/study.rs
++++ b/benches/study.rs
+@@ -1,2 +1,3 @@
+ use criterion::{Criterion, Throughput};
++use hive::allocator::Global;
+ use hive_benches::study::{cases, Window};
+@@ -52,9 +53,9 @@
+         if mode.as_deref() == Some("--profile-case") {
+-            case.run(&mut Profile);
++            case.run(Global, &mut Profile);
+         } else {
+             let mut perf = Perf(hive_benches::perf_control());
+-            case.run(&mut Clock(Duration::ZERO));
++            case.run(Global, &mut Clock(Duration::ZERO));
+             const RUNS: usize = 16;
+             for _ in 0..RUNS {
+-                case.run(&mut perf);
++                case.run(Global, &mut perf);
+             }
+@@ -72,3 +73,3 @@
+                 for _ in 0..iterations {
+-                    black_box(&case).run(&mut clock);
++                    black_box(&case).run(Global, &mut clock);
+                 }
