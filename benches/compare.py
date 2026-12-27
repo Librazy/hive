@@ -15,6 +15,8 @@ import tempfile
 from typing import NamedTuple
 import zipfile
 
+from diagnostics import inspect_binary, profiles, sha256
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -24,7 +26,8 @@ def output(*cmd, cwd=ROOT, **kwargs):
 
 
 def harness():
-    paths = ["benches/Cargo.toml", "benches/build.rs", "benches/operations.rs", "benches/common.rs",
+    paths = ["benches/diagnostics.py", "benches/Cargo.toml",
+             "benches/build.rs", "benches/operations.rs", "benches/common.rs",
              "benches/comparison.rs", "benches/gungraun_comparison.rs", "benches/compare.py"]
     paths.extend(p.relative_to(ROOT).as_posix() for p in (ROOT / "benches/src").rglob("*.rs"))
     files = {p: (ROOT / p).read_bytes() for p in sorted(paths)}
@@ -58,6 +61,7 @@ class Compiler(NamedTuple):
     target: str
     rustc: str
     rustflags: tuple[str, ...]
+    target_features: tuple[str, ...] = ()
 
 
 def build_outputs(messages):
@@ -75,7 +79,8 @@ def build_outputs(messages):
                     raise ValueError(f"incomplete compiler record in {record}")
                 encoded = record.with_name("hive-bench-rustflags.txt").read_bytes().decode("utf-8")
                 flags = tuple(encoded.split("\x1f")) if encoded else ()
-                compilers.append(Compiler(target, rustc.strip(), flags))
+                features = record.with_name("hive-bench-features.txt").read_text(encoding="utf-8")
+                compilers.append(Compiler(target, rustc.strip(), flags, tuple(filter(None, features.split(",")))))
     if len(compilers) != 1:
         raise ValueError(f"expected one benchmark compiler record, found {len(compilers)}")
     return binaries, compilers[0]
@@ -90,10 +95,12 @@ def common_compiler(base, candidate):
         raise ValueError(f"rustflags mismatch between snapshots:\n"
                          f"base: {json.dumps(base.rustflags)}\n"
                          f"candidate: {json.dumps(candidate.rustflags)}")
+    if base.target_features != candidate.target_features:
+        raise ValueError("target feature mismatch between snapshots")
     return base
 
 
-def snapshot(directory, sha, files):
+def snapshot(directory, sha, files, profile):
     archive = subprocess.check_output(["git", "archive", "--format=zip", sha], cwd=ROOT)
     with zipfile.ZipFile(io.BytesIO(archive)) as tree:
         for name in tree.namelist():
@@ -104,12 +111,46 @@ def snapshot(directory, sha, files):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"))
-    messages = output("cargo", "build", "--locked", "--profile", "bench", "-p", "hive-benches",
-                      "--bench", "operations", "--bin", "allocations",
-                      "--message-format=json-render-diagnostics", cwd=directory, env=env)
+    build = subprocess.run(
+        ["cargo", "build", "--locked", "--profile", profile, "-p", "hive-benches", "-vv",
+         "--bench", "operations", "--bin", "allocations", "--message-format=json"],
+        cwd=directory, env=dict(env, CARGO_TERM_COLOR="never"), capture_output=True, encoding="utf-8")
+    messages = cargo_messages(build.stdout)
+    if build.returncode:
+        detail = compiler_errors(messages) or "No compiler error reported. Retry locally without -vv."
+        raise RuntimeError(f"Cargo snapshot build failed for {sha} (exit {build.returncode}):\n{detail}")
     binaries, compiler = build_outputs(messages)
+    metadata = dict(lock_sha256=sha256(directory / "Cargo.lock"),
+                    profiles=profiles(messages, build.stderr),
+                    cargo=output("cargo", "-V", cwd=directory),
+                    executables={name: dict(sha256=sha256(Path(path)), bytes=Path(path).stat().st_size)
+                                 for name, path in binaries.items()})
     raw = output(binaries["allocations"], cwd=directory, env=env)
-    return binaries["operations"], parse_allocations(raw), compiler
+    return binaries["operations"], parse_allocations(raw), compiler, metadata
+
+
+def cargo_messages(stdout):
+    # With -vv, Cargo interleaves prefixed build script output with JSON.
+    return "\n".join(line for line in stdout.splitlines() if line.startswith("{"))
+
+
+def compiler_errors(messages):
+    # Both "Running" and failure diagnostics in -vv stderr can include the
+    # full environment. Only surface structured rustc errors from stdout.
+    errors = []
+    for line in messages.splitlines():
+        record = json.loads(line)
+        if record["reason"] == "compiler-message":
+            message = record["message"]
+            if message["level"] == "error":
+                errors.append((message.get("rendered") or message["message"]).rstrip())
+    return "\n".join(errors[-10:])
+
+
+def common_build(builds):
+    for key in ("lock_sha256", "cargo", "profiles"):
+        if builds["base"][key] != builds["candidate"][key]:
+            raise ValueError(f"{key} mismatch between snapshots (see build-mismatch.json)")
 
 
 def parse_allocations(raw):
@@ -184,9 +225,9 @@ def measure(binary, folder, flags, cases):
     return result
 
 
-def callgrind(directory, folder, cases):
+def callgrind(directory, folder, cases, profile):
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"), GUNGRAUN_HOME=str(folder))
-    subprocess.run(["cargo", "bench", "--locked", "-p", "hive-benches", "--bench",
+    subprocess.run(["cargo", "bench", "--profile", profile, "--locked", "-p", "hive-benches", "--bench",
                     "gungraun_comparison", "--", "*::operations::*", "--save-summary=json"],
                    cwd=directory, env=env, check=True)
     return read_profiles(folder, cases)
@@ -267,6 +308,8 @@ def main():
     parser.add_argument("--cpu", type=int)
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--quick", action="store_true", help="short smoke measurements")
+    parser.add_argument("--profile", choices=["release", "bench"], default="release")
+    parser.add_argument("--inspect", action="store_true", help="keep binaries and objdump output")
     parser.add_argument("--callgrind", action="store_true", help="also profile under Linux")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
@@ -288,8 +331,8 @@ def main():
     if args.quick:
         flags += ["--nresamples", "1000"]
     data = dict(revisions=revisions, harness_sha256=digest.hexdigest(),
-                cargo={}, cpu=cpu_name(), os=platform.platform(),
-                profile="bench", features=["std"], allocator="System (global + forwarding probe)",
+                builds={}, cpu=cpu_name(), os=platform.platform(),
+                profile=args.profile, features=["std"], allocator="System (global + forwarding probe)",
                 build_env=build_environment(),
                 criterion_args=flags, allocations={}, rounds=[], simulated_callgrind_per_op={})
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
@@ -297,25 +340,32 @@ def main():
         compilers = {}
         for side, sha in revisions.items():
             directory = Path(tmp) / side
-            binaries[side], data["allocations"][side], compilers[side] = snapshot(directory, sha, files)
-            data["cargo"][side] = output("cargo", "-V", cwd=directory)
+            binary, rows, compilers[side], data["builds"][side] = snapshot(directory, sha, files, args.profile)
+            binaries[side] = binary
+            data["allocations"][side] = rows
         try:
             compiler = common_compiler(compilers["base"], compilers["candidate"])
+            common_build(data["builds"])
         except ValueError:
-            mismatch = {side: {"revision": revisions[side], **info._asdict()}
+            mismatch = {side: {"revision": revisions[side], **info._asdict(), **data["builds"][side]}
                         for side, info in compilers.items()}
             (out / "build-mismatch.json").write_text(json.dumps(mismatch, indent=2) + "\n", encoding="utf-8")
             raise
+        data["target_features"] = compiler.target_features
+        data["cargo"] = {side: build["cargo"] for side, build in data["builds"].items()}
         data["target"], data["rustc"] = compiler.target, compiler.rustc
         data["rustflags"] = {side: info.rustflags for side, info in compilers.items()}
         base, candidate = data["allocations"].values()
         keys = ("seed", "items", "slots_per_group", "operations", "live_after")
         if base.keys() != candidate.keys() or any(base[n][k] != candidate[n][k] for n in base for k in keys):
             raise ValueError("workloads differ between revisions")
+        if args.inspect:
+            data["inspection"] = {side: inspect_binary(path, out / f"inspect-{side}")
+                                  for side, path in binaries.items()}
         if args.callgrind:
             for side in revisions:
                 data["simulated_callgrind_per_op"][side] = callgrind(
-                    Path(tmp) / side, out / "callgrind" / side, base)
+                    Path(tmp) / side, out / "callgrind" / side, base, args.profile)
         data["affinity"] = pin(args.cpu)
         for number in range(1, args.rounds + 1):
             schedule = round_schedule(number, binaries)
