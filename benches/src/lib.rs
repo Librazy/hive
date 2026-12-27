@@ -13,8 +13,8 @@ pub use application::{Pattern, Payload, Phase};
 
 // Only the standalone allocation probe tags element-owned storage.
 pub trait Storage: Allocator + Clone {
-    // Pinned access uses Global even in the probe. Only wrap insertions,
-    // after the handle vector has been fully reserved.
+    // Pinned access uses Global even in the probe. Tag insertions and
+    // erasures, keeping allocation of the handle vectors outside the tag.
     fn global_hive<T>(f: impl FnOnce() -> T) -> T {
         f()
     }

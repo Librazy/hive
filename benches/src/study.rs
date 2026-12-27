@@ -267,7 +267,7 @@ impl Study {
                     Order::Alternate => ids.retain(|i| i / self.slots % 2 == 1),
                     Order::Random => shuffle(&mut ids, &mut { SEED }),
                 }
-                let hive = match access {
+                match access {
                     Access::Raw => {
                         let mut h = Hive::try_new_in(alloc, limits).unwrap();
                         let ptrs = (0..self.items).map(|i| h.insert_raw(i)).collect();
@@ -275,26 +275,26 @@ impl Study {
                             // SAFETY: The permutation consumes each fresh slot at most once.
                             unsafe { h.erase_raw(ptr) };
                         });
-                        return self.verify_erase(&h, order);
+                        self.verify_erase(&h, order)
                     }
                     Access::Handle => {
-                        let mut h = Hive::try_new(limits).unwrap();
+                        let mut h = Hive::try_new_in(alloc, limits).unwrap();
                         let mut view = h.stable_access();
-                        let mut handles = Vec::with_capacity(self.items);
-                        A::global_hive(|| handles.extend((0..self.items).map(|i| view.insert(i))));
+                        let handles = (0..self.items).map(|i| view.insert(i)).collect();
                         erase_ordered(handles, ids, window, |handle| view.erase(handle).unwrap());
-                        h
+                        self.verify_erase(&h, order)
                     }
                     Access::Pinned => {
                         let mut h = PinnedHive::try_new(limits).unwrap();
                         let mut view = h.pinned_access();
                         let mut handles = Vec::with_capacity(self.items);
                         A::global_hive(|| handles.extend((0..self.items).map(|i| view.insert(i))));
-                        erase_ordered(handles, ids, window, |handle| view.erase(handle).unwrap());
-                        h.into_hive()
+                        erase_ordered(handles, ids, window, |handle| {
+                            A::global_hive(|| view.erase(handle).unwrap())
+                        });
+                        self.verify_erase(&h.into_hive(), order)
                     }
-                };
-                self.verify_erase(&hive, order)
+                }
             }
         }
     }
