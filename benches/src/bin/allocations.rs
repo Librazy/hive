@@ -33,8 +33,8 @@ thread_local! {
     static IN_HIVE: Cell<bool> = const { Cell::new(false) };
 }
 
-// Attribute each System request exactly once. During setup, only the Hive
-// allocator is enabled, excluding pointer vectors and the boxed batch.
+// Attribute each System request exactly once. Setup tracks Hive and payload
+// storage, excluding pointer vectors and the boxed batch.
 fn record(old: usize, new: usize) {
     let Some(mut m) = METER.get() else { return };
     let hive = IN_HIVE.get();
@@ -123,10 +123,7 @@ unsafe impl Allocator for Forward {
     }
 }
 
-fn measure(case: Case) -> (Meter, Meter, usize, usize) {
-    METER.set(Some(Meter::default()));
-    let batch = case.prepare_in(Forward);
-    let initial = METER.take().unwrap();
+fn start_measurement(initial: Meter) {
     assert!(!initial.unmatched_free);
     let setup = initial.hive;
     METER.set(Some(Meter {
@@ -140,10 +137,17 @@ fn measure(case: Case) -> (Meter, Meter, usize, usize) {
             peak: initial.payload.live,
             ..Counts::default()
         },
-        peak: initial.peak,
+        peak: setup.live.saturating_add(initial.payload.live),
         measuring: true,
         ..Meter::default()
     }));
+}
+
+fn measure(case: Case) -> (Meter, Meter, usize, usize) {
+    METER.set(Some(Meter::default()));
+    let batch = case.prepare_in(Forward);
+    let initial = METER.take().unwrap();
+    start_measurement(initial);
     let completed = batch.run();
     let measured = METER.take().unwrap();
     assert!(!measured.unmatched_free);
@@ -186,6 +190,25 @@ fn main() {
             p.peak
         );
     }
+}
+
+#[test]
+fn measured_peak_excludes_payloads_freed_during_setup() {
+    METER.set(Some(Meter::default()));
+    IN_HIVE.set(true);
+    record(0, 64);
+    IN_HIVE.set(false);
+    Forward::payload(|| {
+        record(0, 8);
+        record(0, 8);
+        record(8, 0);
+    });
+    let initial = METER.take().unwrap();
+    start_measurement(initial);
+    let measured = METER.take().unwrap();
+    assert_eq!(initial.peak, 80);
+    assert_eq!(measured.peak, 72);
+    assert_eq!(measured.peak, measured.hive.peak + measured.payload.peak);
 }
 
 #[test]
