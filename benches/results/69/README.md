@@ -186,7 +186,10 @@ After measurement, the benchmark moved `Global` into the library to support
 workspace builds with `allocator_api` on older nightlies. Rebuilding A, B
 and C on Windows preserved all 255 allocation records per variant but
 changed the release executables' `.text` hashes. The runner also started
-disabling Git's automatic line-ending conversion for snapshots.
+disabling Git's automatic line-ending conversion for snapshots. After the
+erasure accounting and scanner counter fixes, a fresh A/B/C check matched
+the published allocation and work counts for every case. Timings and
+Callgrind events still refer to the original builds.
 
 For historical reproduction only, apply the [source patch](measured-harness.patch)
 once in a disposable LF checkout of this revision. It restores the measured
