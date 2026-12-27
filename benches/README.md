@@ -19,17 +19,26 @@ The runner exports both revisions under the system temporary directory outside
 the checkout. Set `TMPDIR` to an external directory if needed. Cargo and rustup
 can still read configuration from the snapshots, their shared ancestors and
 your user settings. The runner normalizes CRLF to LF before hashing and overlaying
-the same local benchmark sources on each revision, then builds the bench profile with
+the same local benchmark sources on each revision, then builds the release profile with
 `--locked` and default features. Both commits must support the harness API and
 workspace layout. Uncommitted library edits are excluded. Save any local
 harness edits needed to reproduce the recorded SHA-256. Each benchmark build
 records Cargo's target, the full `rustc -vV` output from its compiler and wrappers,
 and the ordered arguments in `CARGO_ENCODED_RUSTFLAGS`. This includes flags
-selected by each snapshot's `.cargo/config.toml`. If any of these differ, the
+selected by each snapshot's `.cargo/config.toml`. Each build records Cargo's
+version, target features reported by rustc, the archived `Cargo.lock` SHA-256
+and effective profiles for Hive, the benchmark library, the timing executable
+and the allocation probe. Profiles combine Cargo artifact data with optimization,
+LTO, bitcode, codegen-unit and related switches from verbose rustc commands.
+Each target records whether incremental compilation is enabled. Its temporary
+cache path is excluded from profile comparisons.
+Absent switches use compiler defaults. If these records differ, the
 runner writes both records to `build-mismatch.json` and stops before profiling
 or timing. The report also records the caller's Hive build switches, compiler
-wrappers, bootstrap and target overrides. Keep other Cargo settings such as
-profile overrides consistent.
+wrappers, bootstrap and target overrides. Use `--profile bench` for the previous
+profile with debug info. Keep other settings such as linker configuration
+consistent. Historical revisions need compatible dependencies. The runner
+never rewrites archived lockfiles to accommodate a newer harness.
 
 The runner copies the compiler probe into each benchmark package. This keeps
 the library build logic at its own revision, including on older commits without
@@ -76,9 +85,92 @@ that still requires that feature.
   Check absolute values, paired ratios and controls together. Investigate
   changes that switch direction across callers or builds.
 
+## Sensitivity across builds
+
+Start with the release profile and default target on each machine.
+Check for local environment or Cargo overrides before calling this a default
+build. Pin the primary toolchain with `RUSTUP_TOOLCHAIN`. A targeted run uses
+the same two SHAs and inputs for each build.
+
+```sh
+python3 benches/compare.py origin/main HEAD --quick --rounds 4 \
+  --cases clear_owned,traverse_owned,cycle_owned,particles_random \
+  --vary noinline,align=5 --inspect --out target/sensitivity
+```
+
+Each variant changes one factor relative to the primary run. Select only those
+relevant to the hypothesis. Drop `--quick` for a confirmation run.
+
+| Option in `--vary` | Change |
+| --- | --- |
+| `native` | Append `-Ctarget-cpu=native` to the primary build's effective flags |
+| `opt=2`, `opt=3`, `opt=s`, `opt=z` | Set the selected Cargo profile's optimization level |
+| `lto=thin`, `lto=fat` | Set the selected Cargo profile's LTO mode |
+| `toolchain=1.100.1`, `toolchain=nightly-2026-08-27` | Select an installed, pinned rustup toolchain |
+| `noinline` | Mark `Batch::run` with `#[inline(never)]` in the harness |
+| `align=3` through `align=6` | Pass LLVM's diagnostic `-align-all-blocks=N` (2 to the N bytes) |
+
+Check the recorded settings. Explicit `RUSTC`, wrappers or `-C` flags can
+override Cargo and rustup choices. A normal build can already leave a call
+out of line. Inspect the generated code before attributing a change to inlining.
+
+Each build directory contains its own paired report and raw data.
+`builds` in `comparison.json` records executable SHA-256 and file size.
+Each round reuses the corresponding executable. Build variants compile
+fresh copies. A different file digest alone does not establish a layout
+change. With `--inspect`, compare the saved binaries in `inspect-base` and
+`inspect-candidate`. When LLVM or GNU objdump is available, `assembly.txt`
+includes sections, symbols and disassembly. Check the actual loop, its
+address modulo the alignment, byte span, branches and inlined callees.
+File size includes non-code sections.
+
+The top-level `report.md` and `sensitivity.json` flag sign changes across
+builds, smaller relative slowdowns accompanied by slower baselines, and
+isolated results that run opposite to a whole cycle. These are prompts for
+investigation, even for ratios near one. Look at absolute times and A/A
+ranges first. Keep each host's results separate. The
+[#17 inlining experiment](https://github.com/Librazy/hive/pull/17#issuecomment-7907408794)
+shifted a dense slowdown between element types. In the
+[dense skip_sum comparison](https://github.com/Librazy/hive/pull/17#issuecomment-8004103686),
+alignment narrowed the gap by slowing the baseline. Diagnostic alignment
+is never enabled in production.
+
+### Example control run
+
+This smoke run compared `482142a` with `2945bfe` on Windows 11, i9-12900KF,
+logical CPU 8, nightly-2026-12-26, release profile and default target.
+The two revisions have identical Hive sources under `src/`. The harness
+at measurement time had SHA-256 prefix `be6d0a3550cb`. AMD and Apple
+Silicon were untested. Other activity on the host can affect these results.
+
+```sh
+python3 benches/compare.py 482142a 2945bfe --quick --rounds 4 --cpu 8 \
+  --cases clear_owned,traverse_owned,cycle_owned,particles_periodic,particles_random,particles_clustered \
+  --vary noinline,align=5 --inspect --out target/example
+```
+
+| Case | Build | Base ns | Candidate ns | Paired ratio [range] | A/A range |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Clear one box | Default | 9.939 | 10.018 | 1.008 [0.877, 1.151] | 0.994–1.008 |
+| Clear one box | No inline | 10.004 | 9.622 | 0.962 [0.869, 1.016] | 0.991–1.053 |
+| Clear one box | Align 32 B | 9.776 | 10.230 | 1.046 [0.954, 1.287] | 0.975–1.028 |
+| Whole boxed cycle | Default | 92,317 | 90,510 | 0.980 [0.923, 1.006] | 0.920–1.023 |
+| Whole boxed cycle | No inline | 93,680 | 91,357 | 0.975 [0.910, 1.009] | 0.922–1.023 |
+| Whole boxed cycle | Align 32 B | 94,108 | 93,080 | 0.989 [0.961, 1.004] | 0.967–1.156 |
+
+The default run suggests slower clear yet faster whole cycles. All six
+paired ranges include parity. Extracting the saved executables' `.text`
+sections with GNU objcopy showed identical code for both revisions and
+both default and no-inline builds (2,232,664 bytes, SHA-256 prefix
+`490d761faa44e08c`). Alignment changed the section to 3,370,264 bytes
+(`689eb53c2d884ad6`) on both sides. The clear reversal between default
+and no-inline builds therefore cannot be attributed to a changed instruction
+sequence. Before acting on an apparent tradeoff, repeat with longer runs
+and a different caller or host.
+
 ## Operations
 
-Criterion and Gungraun run the same one-shot batch. Inputs start full with
+Criterion and Gungraun run the same one-shot batch. Inputs use
 fixed group limits and deterministic `u64` values from the recorded seed.
 Setup, checksum or final-state validation, and disposal happen outside the
 measurement. A batch has one timing interval, including the dispatch and
@@ -92,6 +184,24 @@ optimization barriers at its boundaries.
 | `read` | 32 groups of 256 | Read one pointer into a wrapping sum |
 | `erase_insert` | Every tenth value of 8,192 | One erase and one later insertion |
 | `mixed` | First half of 8,192 | One erase immediately followed by insertion |
+| `particles_{periodic,random,clustered}` | 1,024 stable handles, 16 frames | One frame, including amortized initial population and final scan |
+| `clear_*` | 2,048 live values | One element cleared |
+| `traverse_*` | 2,048 live values | One element read |
+| `cycle_*` | 2,048 reserved slots | One complete fill, checksum, clear and refill |
+
+Each particle session starts with reserved storage. The schedule is generated
+before timing. Each frame erases 128 handles, updates the 896 survivors through
+their handles and fills the vacancies. The periodic pattern rotates every
+eighth index, the seeded random pattern samples without replacement and the
+clustered pattern rotates a consecutive block. The session finishes with a Hive
+traversal. Verification compares the checksum and surviving values with an
+independent vector model outside the timer.
+
+The reuse cases compare `plain` integers, `cheap` destructors that expose the
+value to an optimization barrier, and `owned` boxed integers. The isolated
+clear and traversal start full. A cycle starts empty, fills reserved storage
+twice and leaves the second fill live. Final destruction is outside the timer.
+Compare ratios across the three phases because their units differ.
 
 The separate `element_access` group uses 4,096 values. Compare growth from
 empty with insertion after reservation. Each insertion result is observable.
@@ -108,15 +218,33 @@ cargo run --locked --profile bench -p hive-benches --bin allocations
 ## Allocation accounting
 
 The single-threaded allocation executable forwards Hive requests through
-`Global` to `System`. Each request is counted once. Setup counts only Hive
-storage, excluding harness vectors and batch storage. During the operation,
-other global requests count as scratch. The current workloads have no
-element-owned allocations. A successful resize counts as a free and a new
+`Global` to `System`. Each request is counted once. Setup tracks Hive storage
+and element-owned boxes separately, excluding harness vectors and batch
+storage. `payload_setup` records live payload bytes at entry. The probe carries
+this balance through clear and reports payload calls, frees, requested bytes
+and peak separately. Other global requests during the operation count as
+scratch. A successful resize counts as a free and a new
 request for its full size. Peaks track live requested bytes including the
 initial storage for `peak_live`, and temporary global storage alone for
 `scratch_peak`. They exclude allocator overhead and internal resize copies.
 Capacity is measured in retained slots. Neither requested bytes nor capacity
 measures memory traffic or resident memory.
+
+## Optional native counters
+
+Add `--counters` to request Linux perf user-space cycles, retired instructions,
+branch misses and cache misses in a separate pass. The runner selects the same
+CPU as the timed processes. After warm-up, the operations executable uses
+perf control FIFOs to enable and disable counting around 16 prepared batches.
+Counts per unit include user-space control overhead. Very short batches
+can be dominated by this overhead. Check the perf logs for scaling and
+unavailable events. On hybrid CPUs the parser keeps the numeric reading when
+the other PMU reports no count. If multiple PMUs report scaled counts for the
+same event, the report marks it unavailable and leaves the readings in the log.
+Unsupported hosts or missing events are marked explicitly.
+Native counts, simulated events and allocation records have separate fields.
+`--cases` filters native timings and counters. The allocation and optional
+Callgrind passes still cover the full suite.
 
 ## Optional Linux profiles
 
