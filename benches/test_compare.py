@@ -130,6 +130,25 @@ class ComparisonTests(unittest.TestCase):
         storage = cases["filter_retain_dense"]["setup_live"]
         self.assertIn(f"{storage} → {storage}", lines[-1])
 
+    def test_missing_scanner_history_fails_before_build_or_matrix(self):
+        for pair, missing, extra in (("AB", 0, []), ("AC", 1, []), ("BC", 1, ["--vary", "noinline"])):
+            with (
+                self.subTest(pair=pair), tempfile.TemporaryDirectory() as tmp,
+                patch("sys.argv", ["compare", "a", "b", "--out", tmp + "/run", "--study", pair, *extra]),
+                patch("sys.stderr", new_callable=io.StringIO) as err,
+                patch("compare.output", side_effect=[study.SCANNER] * missing +
+                      [subprocess.CalledProcessError(1, "git")]) as git,
+                patch("compare.snapshot") as build, patch("compare.matrix") as matrix,
+            ):
+                with self.assertRaises(SystemExit) as failure:
+                    main()
+                self.assertEqual(failure.exception.code, 2)
+                self.assertEqual(git.call_args.args[-1], study.SCANNER + "^" * missing + "^{commit}")
+                self.assertIn("git fetch origin refs/pull/17/head", err.getvalue())
+                build.assert_not_called()
+                matrix.assert_not_called()
+                self.assertFalse((Path(tmp) / "run").exists())
+
     def test_archive_keeps_committed_line_endings_with_autocrlf(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
             os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="true"
