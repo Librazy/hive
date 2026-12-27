@@ -19,10 +19,10 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def profiles(messages, verbose):
+def profiles(messages, verbose, bench="operations"):
     # Cargo's artifact JSON omits LTO, codegen units and incremental mode. Read the actual
     # rustc switches on these clean builds. Never persist -vv environment data.
-    targets = {"operations", "allocations", "hive", "hive_benches"}
+    targets = {bench, "allocations", "hive", "hive_benches"}
     result = {}
     for line in messages.splitlines():
         artifact = json.loads(line)

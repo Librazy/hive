@@ -19,6 +19,7 @@ import zipfile
 
 from diagnostics import EVENTS, counters, inspect_binary, profiles, sha256
 from sensitivity import matrix
+import study
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,7 +31,8 @@ def output(*cmd, cwd=ROOT, **kwargs):
 
 def harness():
     paths = ["benches/diagnostics.py", "benches/sensitivity.py", "benches/Cargo.toml",
-             "benches/build.rs", "benches/operations.rs", "benches/common.rs",
+             "benches/build.rs", "benches/operations.rs", "benches/common.rs", "benches/study.rs",
+             "benches/study.py",
              "benches/comparison.rs", "benches/gungraun_comparison.rs", "benches/compare.py"]
     paths.extend(p.relative_to(ROOT).as_posix() for p in (ROOT / "benches/src").rglob("*.rs"))
     files = {p: (ROOT / p).read_bytes() for p in sorted(paths)}
@@ -103,7 +105,7 @@ def common_compiler(base, candidate):
     return base
 
 
-def snapshot(directory, sha, files, profile):
+def snapshot(directory, sha, files, profile, suite=None, variant=None):
     archive = subprocess.check_output(["git", "archive", "--format=zip", sha], cwd=ROOT)
     with zipfile.ZipFile(io.BytesIO(archive)) as tree:
         for name in tree.namelist():
@@ -113,10 +115,12 @@ def snapshot(directory, sha, files, profile):
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+    study.apply_variant(directory, sha, variant)
+    bench = "study" if suite else "operations"
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"))
     build = subprocess.run(
         ["cargo", "build", "--locked", "--profile", profile, "-p", "hive-benches", "-vv",
-         "--bench", "operations", "--bin", "allocations", "--message-format=json"],
+         "--bench", bench, "--bin", "allocations", "--message-format=json"],
         cwd=directory, env=dict(env, CARGO_TERM_COLOR="never"), capture_output=True, encoding="utf-8")
     messages = cargo_messages(build.stdout)
     if build.returncode:
@@ -124,12 +128,12 @@ def snapshot(directory, sha, files, profile):
         raise RuntimeError(f"Cargo snapshot build failed for {sha} (exit {build.returncode}):\n{detail}")
     binaries, compiler = build_outputs(messages)
     metadata = dict(lock_sha256=sha256(directory / "Cargo.lock"),
-                    profiles=profiles(messages, build.stderr),
+                    profiles=profiles(messages, build.stderr, bench),
                     cargo=output("cargo", "-V", cwd=directory),
                     executables={name: dict(sha256=sha256(Path(path)), bytes=Path(path).stat().st_size)
                                  for name, path in binaries.items()})
-    raw = output(binaries["allocations"], cwd=directory, env=env)
-    return binaries["operations"], parse_allocations(raw), compiler, metadata
+    raw = output(binaries["allocations"], *(["--study"] if suite else []), cwd=directory, env=env)
+    return binaries[bench], parse_allocations(raw), compiler, metadata
 
 
 def cargo_messages(stdout):
@@ -271,6 +275,9 @@ def summarize(rounds, name):
 
 def report(data):
     a, b = (v[:10] for v in data["revisions"].values())
+    if "scanner" in data:
+        left, right = data["scanner"]["pair"]
+        a, b = f"{left} ({a})", f"{right} ({b})"
     lines = [f"## Hive benchmarks — {a} → {b}", "",
              f"{data['cpu']} · {data['os']} · {len(data['rounds'])} paired rounds",
              f"{data['rustc'].splitlines()[0]} · {data['target']} · harness {data['harness_sha256'][:12]}",
@@ -290,6 +297,8 @@ def report(data):
         a, b = (side[name] for side in data["allocations"].values())
         lines.append(f"| {name} | {s['base_ops_s']:.1f} → {s['candidate_ops_s']:.1f} | "
                      f"{a['peak_live']} → {b['peak_live']} | {a['payload_peak']} → {b['payload_peak']} |")
+    if "study" in data:
+        lines += study.tables(data)
     if "native_per_op" in data:
         lines += ["", "Native user-space events per operation (separate perf run)", "",
                   "| Case | Build | Cycles | Instructions | Branch misses | Cache misses |",
@@ -324,6 +333,8 @@ def main():
     parser.add_argument("--profile", choices=["release", "bench"], default="release")
     parser.add_argument("--vary", help="compare default with comma-separated one-factor variants")
     parser.add_argument("--cases", help="comma-separated exact case names for native timings")
+    parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC"],
+                        help="Phase 2 workloads or a pair of pinned #17 variants")
     parser.add_argument("--inspect", action="store_true", help="keep binaries and objdump output")
     parser.add_argument("--counters", action="store_true", help="request optional Linux perf events")
     parser.add_argument("--callgrind", action="store_true", help="also profile under Linux")
@@ -350,6 +361,9 @@ def main():
         digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
     revisions = {side: output("git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
                  for side, ref in [("base", args.base), ("candidate", args.candidate)]}
+    pair = args.study if args.study and args.study != "baseline" else None
+    if pair and set(revisions.values()) != {study.REFERENCE}:
+        parser.error(f"both scanner inputs must be {study.REFERENCE}")
     flags = ["--warm-up-time", "0.05" if args.quick else "0.5",
              "--measurement-time", "0.1" if args.quick else "1",
              "--sample-size", "10" if args.quick else "20"]
@@ -360,18 +374,29 @@ def main():
                 profile=args.profile, features=["std"], allocator="System (global + forwarding probe)",
                 build_env=build_environment(),
                 criterion_args=flags, allocations={}, rounds=[], simulated_callgrind_per_op={})
+    if args.study:
+        data["study"] = args.study
+    if pair:
+        data["scanner"] = dict(pair=pair, patch=study.SCANNER)
+        data["work"] = {}
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         binaries = {}
         compilers = {}
-        for side, sha in revisions.items():
+        for index, (side, sha) in enumerate(revisions.items()):
             directory = Path(tmp) / side
-            binary, rows, compilers[side], data["builds"][side] = snapshot(directory, sha, files, args.profile)
+            variant = pair[index] if pair else None
+            binary, rows, compilers[side], data["builds"][side] = snapshot(
+                directory, sha, files, args.profile, args.study, variant)
             if side == "base":
                 if selected is not None and (unknown := set(selected) - rows.keys()):
                     parser.error(f"unknown cases: {', '.join(sorted(unknown))}")
                 out.mkdir(parents=True)
             binaries[side] = binary
             data["allocations"][side] = rows
+            if pair:
+                data["work"][side] = study.count_work(directory, variant, args.profile, rows)
+                if sha256(Path(binary)) != data["builds"][side]["executables"]["study"]["sha256"]:
+                    raise ValueError("instrumentation replaced the native executable")
         try:
             compiler = common_compiler(compilers["base"], compilers["candidate"])
             common_build(data["builds"])
@@ -391,13 +416,17 @@ def main():
         if args.inspect:
             data["inspection"] = {side: inspect_binary(path, out / f"inspect-{side}")
                                   for side, path in binaries.items()}
-        if args.callgrind:
+        if args.callgrind and not args.study:
             for side in revisions:
                 data["simulated_callgrind_per_op"][side] = callgrind(
                     Path(tmp) / side, out / "callgrind" / side, base, args.profile)
         if selected is not None:
             base = {name: base[name] for name in selected}
             flags.append("^operations/(" + "|".join(map(re.escape, base)) + ")$")
+        if args.callgrind and args.study:
+            for side, binary in binaries.items():
+                data["simulated_callgrind_per_op"][side] = study.profile_cases(
+                    binary, out / "callgrind" / side, base, per_operation)
         data["affinity"] = pin(args.cpu)
         if args.counters:
             data["native_per_op"] = {side: counters(path, out / f"perf-{side}", base)
