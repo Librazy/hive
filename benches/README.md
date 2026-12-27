@@ -224,9 +224,10 @@ storage. `payload_setup` records live payload bytes at entry. The probe carries
 this balance through clear and reports payload calls, frees, requested bytes
 and peak separately. Other global requests during the operation count as
 scratch. A successful resize counts as a free and a new
-request for its full size. Peaks track live requested bytes including the
-initial storage for `peak_live`, and temporary global storage alone for
-`scratch_peak`. They exclude allocator overhead and internal resize copies.
+request for its full size. `peak_live` starts with the Hive and payload bytes
+still live at batch entry. It excludes transient setup peaks. `scratch_peak`
+tracks temporary global storage alone. Both exclude allocator overhead and
+internal resize copies.
 Capacity is measured in retained slots. Neither requested bytes nor capacity
 measures memory traffic or resident memory.
 
