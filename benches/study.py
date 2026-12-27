@@ -25,7 +25,8 @@ def apply_variant(directory, sha, variant):
     patch = subprocess.check_output(
         ["git", "diff", "--no-ext-diff", "--no-color", "--no-renames", "-U1",
          "--src-prefix=a/", "--dst-prefix=b/", SCANNER + "^", SCANNER, "--", *paths], cwd=ROOT)
-    subprocess.run(["git", "apply", "--no-index", "-"], input=patch, cwd=directory, check=True)
+    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index", "-"],
+                   input=patch, cwd=directory, check=True)
 
 
 COUNTERS = ("occupied_words", "mixed_words", "jumps", "tail_visits", "scalar_visits",
