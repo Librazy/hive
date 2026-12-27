@@ -36,15 +36,16 @@ COUNTERS = ("occupied_words", "mixed_words", "jumps", "tail_visits", "scalar_vis
 def instrument(root, variant):
     # These hooks are tied to the pinned tree. Never apply by line number or
     # silently return zero when the implementation has changed.
-    def edit(name, before, after, occurrences=1):
+    def edit(name, before, after, occurrences=1, *, limit=-1):
         path = root / name
         src = path.read_text(encoding="utf-8")
         if src.count(before) != occurrences:
             raise ValueError(f"unexpected instrumentation site in {name}: {before}")
-        path.write_text(src.replace(before, after), encoding="utf-8", newline="\n")
+        path.write_text(src.replace(before, after, limit), encoding="utf-8", newline="\n")
 
     with (root / "src/lib.rs").open("a", encoding="utf-8", newline="\n") as lib:
         lib.write("""
+#[doc(hidden)]
 pub mod study_work {
     use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     static COUNTS: [AtomicUsize; 7] = [const {AtomicUsize::new(0)}; 7];
@@ -59,12 +60,14 @@ pub mod study_work {
     site = "while index < end {\n" + (" " * (16 if variant == "A" else 8)) + "acc = visit_slot(acc, index)?;"
     edit(scanner, site, site + f"\ncrate::study_work::count(if {enabled} {{3}} else {{4}});")
     # Count nonzero advances, including a leading erased run. Holes consumed
-    # directly by a mixed word do not cause an additional jump.
+    # directly by a mixed word do not cause an additional jump. In A the third
+    # match belongs to DropGuard, outside the two scanner sites shared with B/C.
     site = "index += group.skipfield_at(index) as usize;"
     edit(scanner, site, "if group.skipfield_at(index) != 0 { crate::study_work::count(2); } " + site,
-         3 if variant == "A" else 2)
+         3 if variant == "A" else 2, limit=2)
     site = "let start = front.index;"
-    edit("src/iter.rs", site, site + " if start > 0 && group.skipfield_at(0) != 0 { crate::study_work::count(2); }")
+    edit("src/iter.rs", site, site +
+         " if start > 0 && start == group.skipfield_at(0) as usize { crate::study_work::count(2); }")
     if variant == "C":
         site = "let first = g.skipfield_at(0) as usize;"
         edit("src/hive.rs", site, site + " if first > 0 { crate::study_work::count(2); }")
