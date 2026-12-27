@@ -30,6 +30,11 @@ path = "operations.rs"
 harness = false
 
 [[bench]]
+name = "study"
+path = "study.rs"
+harness = false
+
+[[bench]]
 name = "gungraun_comparison"
 path = "gungraun_comparison.rs"
 harness = false
