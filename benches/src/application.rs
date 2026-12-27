@@ -1,5 +1,5 @@
 use super::{value, BlockCapacityLimits, Hive, Storage, SEED};
-use std::{array, hint::black_box, marker::PhantomData};
+use std::{array, hint::black_box, marker::PhantomData, mem::ManuallyDrop};
 
 pub const PARTICLES: usize = 1024;
 pub const FRAMES: usize = 16;
@@ -136,18 +136,20 @@ impl Drop for Dropped {
     }
 }
 
-pub struct Owned<A: Storage>(Option<Box<u64>>, PhantomData<A>);
+pub struct Owned<A: Storage>(ManuallyDrop<Box<u64>>, PhantomData<A>);
 impl<A: Storage> Item for Owned<A> {
     fn new(n: u64) -> Self {
-        Self(Some(A::payload(|| Box::new(n))), PhantomData)
+        Self(ManuallyDrop::new(A::payload(|| Box::new(n))), PhantomData)
     }
     fn read(&self) -> u64 {
-        **self.0.as_ref().unwrap()
+        **self.0
     }
 }
 impl<A: Storage> Drop for Owned<A> {
     fn drop(&mut self) {
-        A::payload(|| drop(self.0.take()));
+        // SAFETY: The private field is initialized in new and never moved
+        // out. Only this destructor drops it, inside a one-shot callback.
+        A::payload(|| unsafe { ManuallyDrop::drop(&mut self.0) });
     }
 }
 
