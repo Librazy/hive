@@ -25,6 +25,11 @@ fn record_compiler() {
     let flags =
         env::var("CARGO_ENCODED_RUSTFLAGS").expect("Cargo must set CARGO_ENCODED_RUSTFLAGS");
     fs::write(out.join("hive-bench-rustflags.txt"), flags).expect("record benchmark flags");
+    fs::write(
+        out.join("hive-bench-features.txt"),
+        env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default(),
+    )
+    .expect("record target features");
 }
 
 fn main() {

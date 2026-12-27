@@ -10,12 +10,66 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from compare import (Compiler, build_environment, build_outputs, common_compiler, harness,
+from compare import (Compiler, build_environment, build_outputs, cargo_messages, common_build,
+                     common_compiler, harness,
                      output, parse_allocations, per_operation, read_profiles, report,
-                     round_schedule, snapshot_parent, summarize)
+                     round_schedule, snapshot, snapshot_parent, summarize)
+from diagnostics import profiles
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_failed_snapshot_excludes_verbose_cargo_commands(self):
+        stderr = ("Running PATH=private-path rustc ...\n"
+                  "Caused by:\n  process didn't exit successfully: PATH=private-path rustc ...\n")
+        diagnostic = json.dumps({"reason": "compiler-message", "message": {
+            "level": "error", "message": "type mismatch", "rendered": "error: type mismatch\n --> src/lib.rs:2:1",
+        }})
+        for stdout, expected in [(diagnostic, "src/lib.rs:2:1"), ("", "without -vv")]:
+            build = subprocess.CompletedProcess(["cargo"], 101, "[build] private-path\n" + stdout, stderr)
+            with (
+                self.subTest(expected=expected),
+                tempfile.TemporaryDirectory() as tmp,
+                patch("compare.subprocess.check_output", return_value=b""),
+                patch("compare.zipfile.ZipFile"),
+                patch("compare.subprocess.run", return_value=build) as run,
+            ):
+                with self.assertRaises(RuntimeError) as caught:
+                    snapshot(Path(tmp), "abc123", {}, "release")
+                self.assertIn("--message-format=json", run.call_args.args[0])
+                self.assertIn(expected, str(caught.exception))
+                self.assertNotIn("private-path", str(caught.exception))
+
+    def test_lockfile_and_per_target_codegen_parity(self):
+        targets = ("hive", "hive_benches", "operations", "allocations")
+        messages = cargo_messages("\n".join(["[hive 0.1.0] cargo:rustc-cfg=example"] + [
+            json.dumps({"reason": "compiler-artifact", "target": {"name": target},
+                        "profile": {"opt_level": "3"}}) for target in targets]))
+        commands = "\n".join(f"  Running rustc --crate-name {target} -C opt-level=3"
+                             " -C lto=thin -C codegen-units=1 -C metadata=abcd" for target in targets)
+        base = dict(cargo="cargo", lock_sha256="same", profiles=profiles(messages, commands))
+        self.assertEqual(base["profiles"]["hive"]["codegen"],
+                         ["opt-level=3", "lto=thin", "codegen-units=1"])
+        common_build(dict(base=base, candidate=base))
+        for key in ("cargo", "lock_sha256"):
+            with self.assertRaisesRegex(ValueError, key):
+                common_build(dict(base=base, candidate={**base, key: "other"}))
+        for change in ["lto=fat", "codegen-units=2"]:
+            altered = commands.replace("lto=thin", change, 1)
+            with self.assertRaisesRegex(ValueError, "profiles"):
+                common_build(dict(base=base, candidate=dict(base, profiles=profiles(messages, altered))))
+        self.assertFalse(base["profiles"]["hive"]["incremental"])
+        for switch in ['-C "incremental=C:/base dir/cache"', "-C 'incremental=/other dir/cache'",
+                       "-C incremental=/tmp/cache", "-Cincremental=/tmp/cache"]:
+            with self.subTest(switch=switch):
+                altered = commands.replace(" -C metadata", f" {switch} -C metadata", 1)
+                actual = profiles(messages, altered)
+                expected = {**base["profiles"], "hive": dict(base["profiles"]["hive"], incremental=True)}
+                self.assertEqual(actual, expected)
+                with self.assertRaisesRegex(ValueError, "profiles"):
+                    common_build(dict(base=base, candidate=dict(base, profiles=actual)))
+        with self.assertRaisesRegex(ValueError, "incomplete Cargo profile"):
+            profiles(messages, "")
+
     def test_allocation_executable_to_markdown(self):
         raw = output("cargo", "run", "--quiet", "--locked", "-p", "hive-benches",
                      "--bin", "allocations")
@@ -103,9 +157,12 @@ class ComparisonTests(unittest.TestCase):
                 build_outputs(messages)
             record = Path(tmp) / "hive-bench-rustflags.txt"
             record.write_bytes(b"")
+            (Path(tmp) / "hive-bench-features.txt").write_text("sse,sse2", encoding="utf-8")
             binaries, compiler = build_outputs(messages)
             self.assertEqual(binaries["operations"], "operations.exe")
-            self.assertEqual(compiler, Compiler("target-triple", rustc, ()))
+            self.assertEqual(compiler, Compiler("target-triple", rustc, (), ("sse", "sse2")))
+            with self.assertRaisesRegex(ValueError, "target feature mismatch"):
+                common_compiler(compiler, compiler._replace(target_features=("sse",)))
             flags = ("-C", "target-cpu=native", "--remap-path-prefix=/with space=/src")
             record.write_bytes("\x1f".join(flags).encode("utf-8"))
             self.assertEqual(build_outputs(messages)[1].rustflags, flags)
