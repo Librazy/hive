@@ -358,6 +358,14 @@ def main():
     out = args.out.resolve()
     if out.exists():
         parser.error(f"--out already exists: {out}")
+    pair = args.study if args.study and args.study != "baseline" else None
+    if pair and pair != "AA":
+        for ref in (study.SCANNER, study.SCANNER + "^"):
+            try:
+                output("git", "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+            except subprocess.CalledProcessError:
+                parser.error(f"missing scanner revision {ref}. Fetch #17 and its parent with "
+                             "git fetch origin refs/pull/17/head (include history in shallow clones)")
     if args.vary is not None:
         matrix(args, out)
         return
@@ -368,7 +376,6 @@ def main():
         digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
     revisions = {side: output("git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
                  for side, ref in [("base", args.base), ("candidate", args.candidate)]}
-    pair = args.study if args.study and args.study != "baseline" else None
     if pair and set(revisions.values()) != {study.REFERENCE}:
         parser.error(f"both scanner inputs must be {study.REFERENCE}")
     flags = ["--warm-up-time", "0.05" if args.quick else "0.5",
