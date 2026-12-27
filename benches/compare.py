@@ -331,12 +331,18 @@ def main():
         parser.error("use an even number of rounds >= 2 for balanced order")
     if args.callgrind and sys.platform != "linux":
         parser.error("--callgrind requires Linux")
+    for option in ("cases", "vary"):
+        value = getattr(args, option)
+        if value is not None and any(not item.strip() for item in value.split(",")):
+            parser.error(f"--{option} requires non-empty comma-separated names")
     parent = snapshot_parent()
     out = args.out.resolve()
-    if args.vary:
+    if out.exists():
+        parser.error(f"--out already exists: {out}")
+    if args.vary is not None:
         matrix(args, out)
         return
-    out.mkdir(parents=True)
+    selected = args.cases.split(",") if args.cases is not None else None
     files = harness()
     digest = hashlib.sha256()
     for name, content in files.items():
@@ -359,6 +365,10 @@ def main():
         for side, sha in revisions.items():
             directory = Path(tmp) / side
             binary, rows, compilers[side], data["builds"][side] = snapshot(directory, sha, files, args.profile)
+            if side == "base":
+                if selected is not None and (unknown := set(selected) - rows.keys()):
+                    parser.error(f"unknown cases: {', '.join(sorted(unknown))}")
+                out.mkdir(parents=True)
             binaries[side] = binary
             data["allocations"][side] = rows
         try:
@@ -384,10 +394,7 @@ def main():
             for side in revisions:
                 data["simulated_callgrind_per_op"][side] = callgrind(
                     Path(tmp) / side, out / "callgrind" / side, base, args.profile)
-        if args.cases:
-            selected = args.cases.split(",")
-            if set(selected) - base.keys():
-                parser.error(f"unknown cases: {set(selected) - base.keys()}")
+        if selected is not None:
             base = {name: base[name] for name in selected}
             flags.append("^operations/(" + "|".join(map(re.escape, base)) + ")$")
         data["affinity"] = pin(args.cpu)

@@ -1,6 +1,7 @@
 """Run with python3 -B benches/test_compare.py."""
 
 from functools import partial
+import io
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from compare import (Compiler, build_environment, build_outputs, cargo_messages, common_build,
-                     common_compiler, harness,
+                     common_compiler, harness, main,
                      output, parse_allocations, per_operation, read_profiles, report,
                      round_schedule, snapshot, snapshot_parent, summarize)
 from diagnostics import parse_stat, profiles
@@ -19,6 +20,58 @@ from sensitivity import digest, overrides, warnings
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_empty_selectors_fail_before_building(self):
+        for option in ("--cases", "--vary"):
+            for value in ("", "read,", " "):
+                with (
+                    self.subTest(option=option, value=value),
+                    tempfile.TemporaryDirectory() as tmp,
+                    patch("sys.argv", ["compare", "a", "b", "--out", tmp + "/run", option, value]),
+                    patch("sys.stderr", new_callable=io.StringIO) as err,
+                    patch("compare.harness") as files,
+                    patch("compare.matrix") as matrix,
+                ):
+                    with self.assertRaises(SystemExit) as failure:
+                        main()
+                    self.assertEqual(failure.exception.code, 2)
+                    self.assertIn(option, err.getvalue())
+                    files.assert_not_called()
+                    matrix.assert_not_called()
+                    self.assertFalse((Path(tmp) / "run").exists())
+
+    def test_unknown_case_stops_after_first_snapshot_without_creating_output(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("sys.argv", ["compare", "a", "b", "--out", tmp + "/run", "--inspect",
+                               "--cases", "read,clear_ownd"]),
+            patch("sys.stderr", new_callable=io.StringIO) as err,
+            patch("compare.output", return_value="sha"),
+            patch("compare.snapshot", return_value=("binary", {"read": {}}, None, {})) as build,
+            patch("compare.inspect_binary") as inspect,
+        ):
+            with self.assertRaises(SystemExit) as failure:
+                main()
+            self.assertEqual(failure.exception.code, 2)
+            self.assertIn("clear_ownd", err.getvalue())
+            build.assert_called_once()
+            inspect.assert_not_called()
+            self.assertFalse((Path(tmp) / "run").exists())
+
+    def test_matrix_propagates_invalid_selection_without_creating_output(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("sys.argv", ["compare", "a", "b", "--out", tmp + "/run", "--vary", "noinline",
+                               "--cases", "clear_ownd"]),
+            patch("sensitivity.subprocess.run", side_effect=subprocess.CalledProcessError(2, [])) as run,
+            patch("sys.stdout"),
+        ):
+            with self.assertRaises(SystemExit) as failure:
+                main()
+            self.assertEqual(failure.exception.code, 2)
+            run.assert_called_once()
+            self.assertIn("clear_ownd", run.call_args.args[0])
+            self.assertFalse((Path(tmp) / "run").exists())
+
     def test_native_case_accepts_perf_acknowledgements_with_and_without_nul(self):
         messages = output("cargo", "build", "--locked", "-p", "hive-benches",
                           "--bench", "operations", "--message-format=json")
