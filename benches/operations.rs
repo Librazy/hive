@@ -49,7 +49,8 @@ fn native_case() {
         control.write_all(command).unwrap();
         line.clear();
         ack.read_line(&mut line).unwrap();
-        assert_eq!(line.trim(), "ack");
+        // perf can write "ack\n\0". The NUL remains for the next read_line.
+        assert_eq!(line.trim_start_matches('\0').trim(), "ack");
     };
     case.prepare().run().verify();
     const RUNS: usize = 16;
