@@ -240,6 +240,12 @@ def report(data):
         lines.append(f"| {name} | {s['base_ns']:.2f} | {s['candidate_ns']:.2f} | "
                      f"{s['ratio']:.3f} [{min(r):.3f}, {max(r):.3f}] | "
                      f"{min(noise):.3f}–{max(noise):.3f} | {x} → {y} |")
+    lines += ["", "Throughput and requested bytes, base → candidate", "",
+              "| Case | Units/s | Peak live B | Peak payload B |", "|---|---:|---:|---:|"]
+    for name, s in data["summary"].items():
+        a, b = (side[name] for side in data["allocations"].values())
+        lines.append(f"| {name} | {s['base_ops_s']:.1f} → {s['candidate_ops_s']:.1f} | "
+                     f"{a['peak_live']} → {b['peak_live']} | {a['payload_peak']} → {b['payload_peak']} |")
     profiles = data["simulated_callgrind_per_op"]
     if profiles:
         lines += ["", "Simulated Callgrind events per operation, base → candidate", "",

@@ -3,7 +3,7 @@ use gungraun::prelude::*;
 #[cfg(target_os = "linux")]
 use hive::Hive;
 #[cfg(target_os = "linux")]
-use hive_benches::{Batch, Case, Completed};
+use hive_benches::{Batch, Case, Completed, Pattern, Payload, Phase};
 #[cfg(all(target_os = "linux", feature = "pin-init"))]
 use std::convert::Infallible;
 #[cfg(target_os = "linux")]
@@ -30,6 +30,18 @@ fn verify(output: Completed) {
 #[bench::read(Case::Read)]
 #[bench::erase_insert(Case::EraseInsert)]
 #[bench::mixed(Case::Mixed)]
+#[bench::particles_periodic(Case::Particles(Pattern::Periodic))]
+#[bench::particles_random(Case::Particles(Pattern::Random))]
+#[bench::particles_clustered(Case::Particles(Pattern::Clustered))]
+#[bench::clear_plain(Case::Reuse(Phase::Clear, Payload::Plain))]
+#[bench::clear_cheap(Case::Reuse(Phase::Clear, Payload::Cheap))]
+#[bench::clear_owned(Case::Reuse(Phase::Clear, Payload::Owned))]
+#[bench::traverse_plain(Case::Reuse(Phase::Traverse, Payload::Plain))]
+#[bench::traverse_cheap(Case::Reuse(Phase::Traverse, Payload::Cheap))]
+#[bench::traverse_owned(Case::Reuse(Phase::Traverse, Payload::Owned))]
+#[bench::cycle_plain(Case::Reuse(Phase::Cycle, Payload::Plain))]
+#[bench::cycle_cheap(Case::Reuse(Phase::Cycle, Payload::Cheap))]
+#[bench::cycle_owned(Case::Reuse(Phase::Cycle, Payload::Owned))]
 fn isolated(batch: Batch) -> Completed {
     batch.run()
 }
