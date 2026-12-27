@@ -63,29 +63,29 @@ EVENTS = ("cycles", "instructions", "branch-misses", "cache-misses")
 
 
 def parse_stat(text, operations):
-    counts = dict.fromkeys(EVENTS, "unavailable")
-    measured = set()
+    counts = {}
+    statuses = {event: set() for event in EVENTS}
     for line in text.splitlines():
         fields = line.split(";")
         if len(fields) < 3:
             continue
         name = fields[2].strip().removesuffix(":u")
-        pmu = re.fullmatch(r"cpu(?:_\w+)?/([^/]+)/u?", name)
+        pmu = re.fullmatch(r"[A-Za-z0-9_]+/([^/]+)/u?", name)
         if pmu:
             name = pmu[1]
-        if name not in counts:
+        if name not in EVENTS:
             continue
         try:
             value = float(fields[0]) / operations
         except ValueError:
-            if name not in measured:
-                counts[name] = fields[0].strip() or "unavailable"
+            if status := fields[0].strip():
+                statuses[name].add(status)
             continue
         # A pinned process should have one active PMU. Multiple scaled
         # readings cannot be added or selected by output order.
-        counts[name] = value if name not in measured else "unavailable (multiple PMU counts)"
-        measured.add(name)
-    return counts
+        counts[name] = value if name not in counts else "unavailable (multiple PMU counts)"
+    return {event: counts.get(event, " / ".join(sorted(statuses[event])) or "unavailable")
+            for event in EVENTS}
 
 
 def counters(binary, folder, cases):
