@@ -1,5 +1,8 @@
 # Comparing Hive revisions
 
+For the [#17 scanner study and Phase 2 baselines](STUDY.md), use the
+opt-in `--study` workloads. The commands below run the original 21 cases.
+
 Run from the repository root with Git, Python 3.10+ and the Rust toolchain installed.
 For a clean-checkout smoke test of the post-#54 baseline, use a new output directory.
 
