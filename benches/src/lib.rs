@@ -7,6 +7,8 @@ use hive::{BlockCapacityLimits, Hive};
 use std::hint::black_box;
 
 mod application;
+#[cfg(feature = "std")]
+pub mod pools;
 pub mod study;
 use application::{Cycle, Dropped, Owned, Particles, FRAMES, PARTICLES};
 pub use application::{Pattern, Payload, Phase};

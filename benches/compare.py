@@ -32,7 +32,7 @@ def output(*cmd, cwd=ROOT, **kwargs):
 def harness():
     paths = ["benches/diagnostics.py", "benches/sensitivity.py", "benches/Cargo.toml",
              "benches/build.rs", "benches/operations.rs", "benches/common.rs", "benches/study.rs",
-             "benches/study.py", "benches/measure.rs",
+             "benches/study.py", "benches/pools.rs", "benches/measure.rs",
              "benches/comparison.rs", "benches/gungraun_comparison.rs", "benches/compare.py"]
     paths.extend(p.relative_to(ROOT).as_posix() for p in (ROOT / "benches/src").rglob("*.rs"))
     files = {p: (ROOT / p).read_bytes() for p in sorted(paths)}
