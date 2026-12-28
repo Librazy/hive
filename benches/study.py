@@ -35,7 +35,7 @@ COUNTERS = ("occupied_words", "mixed_words", "jumps", "tail_visits", "scalar_vis
 
 
 def instrument(root, variant):
-    # These hooks are tied to the pinned tree. Never apply by line number or
+    # These hooks depend on specific definitions. Never apply by line number or
     # silently return zero when the implementation has changed.
     def edit(name, before, after, occurrences=1, *, limit=-1):
         path = root / name
@@ -50,10 +50,14 @@ def instrument(root, variant):
 pub mod study_work {
     use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     static COUNTS: [AtomicUsize; 7] = [const {AtomicUsize::new(0)}; 7];
-    pub fn count(i: usize) { COUNTS[i].fetch_add(1, Relaxed); }
+    pub fn add(i: usize, n: usize) { COUNTS[i].fetch_add(n, Relaxed); }
+    pub fn count(i: usize) { add(i, 1); }
     pub fn take() -> [usize; 7] { core::array::from_fn(|i| COUNTS[i].swap(0, Relaxed)) }
 }
 """)
+    if variant == "layout":
+        instrument_layout(edit)
+        return
     if variant != "pool":
         instrument_scanner(edit, variant)
     site = "pub(crate) unsafe fn contains_address(&self, element: *const u8) -> bool {"
@@ -69,6 +73,50 @@ pub mod study_work {
         let work = hive::study_work::take();""")
     site = "assert!(!self.measured.unmatched_free);"
     edit("benches/src/bin/allocations.rs", site, site + ' eprintln!("hive-work {work:?}");')
+
+
+def instrument_layout(edit):
+    # Count logical groups independently of how many allocations each uses.
+    # Include setup and the timed window. Ignore teardown between batches.
+    site = "pub(crate) fn allocate(\n        capacity: u16,\n        prev: Option<NonNull<Group<T, A>>>,\n" \
+           "        allocator: A,\n    ) -> NonNull<Group<T, A>>\n    where\n        A: Clone,\n    {"
+    edit("src/group.rs", site, site + """
+        crate::study_work::count(0);
+        crate::study_work::add(1, capacity as usize);
+        crate::study_work::add(2, size_of::<Self>());
+        crate::study_work::add(3, Self::SLOT_SIZE * capacity as usize);
+        crate::study_work::add(4, Self::index_size() * (capacity as usize + 1));""")
+    site = "pub(crate) unsafe fn deallocate_group(this: NonNull<Group<T, A>>) {\n        let g = this.as_ref();"
+    edit("src/group.rs", site, site + """
+        crate::study_work::count(5);
+        crate::study_work::add(6, g.capacity as usize);""")
+    site = "let s = c.run_in(Forward, &mut probe);"
+    edit("benches/src/bin/allocations.rs", site, "hive::study_work::take();\n            " + site)
+    site = "assert!(!self.measured.unmatched_free);"
+    edit("benches/src/bin/allocations.rs", site, site + ' eprintln!("hive-work {:?}", hive::study_work::take());')
+
+
+def layout_work(name, row, counts):
+    groups, capacity, headers, slots, indices, freed, released = counts
+    # No group is released before the high-water mark in these workloads.
+    if (not groups or freed > groups or capacity != max(row["capacity_before"], row["capacity_after"])
+            or capacity - released != row["capacity_after"] or row["setup_frees"]):
+        raise ValueError(f"{name}: inconsistent group capacity")
+    requested = row["setup_live"] + row["hive_bytes"]
+    padding = requested - headers - slots - indices
+    index_width, remainder = divmod(indices, capacity + groups)
+    # Vacant slots must fit two free-list links before rounding the stride.
+    links = capacity * max(0, 2 * index_width - row["element_bytes"])
+    slot_padding = slots - capacity * row["element_bytes"] - links
+    if (remainder or index_width not in (1, 2) or min(padding, slot_padding) < 0
+            or requested != max(row["setup_live"], row["hive_live"])):
+        raise ValueError(f"{name}: inconsistent layout bytes")
+    live = max(row["live_before"], row["live_after"])
+    return dict(groups=groups, groups_freed=freed, capacity=capacity, header_bytes=headers,
+                slot_bytes=slots, skipfield_bytes=indices, index_width=index_width,
+                link_overhead=links, slot_padding=slot_padding,
+                layout_padding=padding, bytes_per_live=requested / live if live else None,
+                allocs_per_group=(row["setup_allocs"] + row["hive_allocs"]) / groups)
 
 
 def instrument_scanner(edit, variant):
@@ -96,7 +144,7 @@ def instrument_scanner(edit, variant):
 
 def count_work(directory, variant, profile, rows):
     instrument(directory, variant)
-    suite = "--pool" if variant == "pool" else "--study"
+    suite = "--" + variant if variant in ("pool", "layout") else "--study"
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"))
     result = subprocess.run(["cargo", "run", "--quiet", "--locked", "--profile", profile,
                              "-p", "hive-benches", "--bin", "allocations", "--", suite],
@@ -105,9 +153,17 @@ def count_work(directory, variant, profile, rows):
         raise RuntimeError(f"instrumented probe failed for {variant}: {result.stderr[-2000:]}")
     records = [json.loads(line.removeprefix("hive-work ")) for line in result.stderr.splitlines()
                if line.startswith("hive-work ")]
-    names = [row["case"] for row in csv.DictReader(result.stdout.splitlines())]
+    measured = list(csv.DictReader(result.stdout.splitlines()))
+    names = [row["case"] for row in measured]
     if names != list(rows):
         raise ValueError("instrumented workloads changed")
+    if variant == "layout":
+        for row in measured:
+            name = row.pop("case")
+            if {k: int(v) for k, v in row.items()} != rows[name]:
+                raise ValueError(f"{name}: instrumented storage changed")
+        return {name: layout_work(name, rows[name], counts)
+                for name, counts in zip(names, records, strict=True)}
     work = {}
     for name, counts in zip(names, records, strict=True):
         work[name] = dict(zip(COUNTERS, counts, strict=True))
@@ -162,20 +218,37 @@ def contention_table(data):
     return lines
 
 
+def format_metric(value):
+    if value is None:
+        return "—"
+    return f"{value:.3f}" if isinstance(value, float) else str(value)
+
+
 def tables(data):
     lines = []
     if "scanner" in data:
         lines += ["", "Scanner reference `" + REFERENCE + "`, patch `" + SCANNER + "`.",
                   "A is unchanged, B extracts the iterator scanner, C also changes clear."]
     lines += ["", "Requested storage per batch (base → candidate)", "",
-             "| Case | Units | Setup live B | Hive allocs | Hive B | Hive live B | Scratch cumulative B | Capacity |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|"]
+             "| Case | Units | Setup allocs | Setup live B | Hive allocs | Hive frees | Hive B | Hive live B | Scratch cumulative B | Capacity |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for name in data["summary"]:
         a, b = (side[name] for side in data["allocations"].values())
-        cells = [f"{a[k]} → {b[k]}" for k in ("setup_live", "hive_allocs", "hive_bytes",
+        cells = [f"{a[k]} → {b[k]}" for k in ("setup_allocs", "setup_live", "hive_allocs", "hive_frees", "hive_bytes",
                                              "hive_live", "scratch_bytes", "capacity_after")]
         lines.append(f"| {name} | {a['operations']} | " + " | ".join(cells) + " |")
-    if data.get("study") == "pool":
+    if data.get("study") == "layout":
+        lines += ["", "Group storage at maximum capacity, base → candidate. Link overhead is extra space for free-list links.",
+                  "Bytes/live uses the largest live count in the batch. Reserve has no live elements.", "",
+                  "| Case | Groups | Freed | Allocs/group | B/live | Headers B | Skipfields B | Link overhead B | Slot padding B | Layout padding B |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        for name in data["summary"]:
+            a, b = (side[name] for side in data["work"].values())
+            keys = ("groups", "groups_freed", "allocs_per_group", "bytes_per_live", "header_bytes",
+                    "skipfield_bytes", "link_overhead", "slot_padding", "layout_padding")
+            cells = [f"{format_metric(a[k])} → {format_metric(b[k])}" for k in keys]
+            lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    elif data.get("study") == "pool":
         lines += ["", "Isolated release, base → candidate", "",
                   "| Case | Guard B | Address checks/release | Destructors | Payload frees |", "|---|---:|---:|---:|---:|"]
         for name in data["summary"]:
