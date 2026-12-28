@@ -1,7 +1,8 @@
 # Comparing Hive revisions
 
-For the [#17 scanner study and Phase 2 baselines](STUDY.md), use the
-opt-in `--study` workloads. The commands below run the original 21 cases.
+For the [#17 scanner study and Phase 2 baselines](STUDY.md) or
+[#45 pool release and contention](results/45/README.md), use the opt-in
+`--study` workloads. The commands below run the original 21 cases.
 
 Run from the repository root with Git, Python 3.10+ and the Rust toolchain installed.
 For a clean-checkout smoke test of the post-#54 baseline, use a new output directory.
@@ -79,7 +80,10 @@ that still requires that feature.
   noise and position effects. It cannot diagnose code placement. The candidate
   is built separately even when both revisions are identical.
 - The runner selects the first available CPU on Linux and Windows unless
-  overridden. Other platforms run unpinned. Each process warms up every case.
+  overridden. The `--study contention` suite keeps the allowed CPU set or
+  takes `--cpus` and reports wall time with worker counts in `workloads`.
+  It omits allocation and event counters. Other platforms run unpinned.
+  Each process warms up every case.
   By default four rounds use 20 samples, 0.5 s warm-up and a 1 s measurement
   target per case. Quick mode uses 10 samples, 50 ms and 100 ms respectively.
   Use quick mode to check the harness, not to make merge decisions.
@@ -248,8 +252,9 @@ each distinct status in alphabetical order. If multiple PMUs report scaled count
 same event, the report marks it unavailable and leaves the readings in the log.
 Unsupported hosts or missing events are marked explicitly.
 Native counts, simulated events and allocation records have separate fields.
-`--cases` filters native timings and counters. The allocation and optional
-Callgrind passes still cover the full suite.
+`--cases` filters native timings and counters. Allocation probes cover the
+full suite. With `--study`, Callgrind profiles only the selected cases.
+The original 21 cases always run together under Gungraun.
 
 ## Optional Linux profiles
 
