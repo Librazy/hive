@@ -123,7 +123,7 @@ def snapshot(directory, sha, files, profile, suite=None, variant=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     study.apply_variant(directory, sha, variant)
-    bench = "study" if suite else "operations"
+    bench = "pools" if suite in ("pool", "contention") else "study" if suite else "operations"
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"))
     build = subprocess.run(
         ["cargo", "build", "--locked", "--profile", profile, "-p", "hive-benches", "-vv",
@@ -139,7 +139,8 @@ def snapshot(directory, sha, files, profile, suite=None, variant=None):
                     cargo=output("cargo", "-V", cwd=directory),
                     executables={name: dict(sha256=sha256(Path(path)), bytes=Path(path).stat().st_size)
                                  for name, path in binaries.items()})
-    raw = output(binaries["allocations"], *(["--study"] if suite else []), cwd=directory, env=env)
+    probe = ["--" + suite] if bench == "pools" else ["--study"] if suite else []
+    raw = output(binaries["allocations"], *probe, cwd=directory, env=env)
     return binaries[bench], parse_allocations(raw), compiler, metadata
 
 
@@ -179,28 +180,46 @@ def parse_allocations(raw):
     return measurements
 
 
-def pin(cpu):
-    # Called after building. Child benchmark processes inherit the affinity.
-    if hasattr(os, "sched_getaffinity"):
-        selected = min(os.sched_getaffinity(0)) if cpu is None else cpu
-        os.sched_setaffinity(0, {selected})
-        return selected
-    if os.name == "nt":
+def cpu_list(value):
+    try:
+        cpus = [int(part) for part in value.split(",")]
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected comma-separated logical CPU numbers") from None
+    if min(cpus) < 0 or len(set(cpus)) != len(cpus):
+        raise argparse.ArgumentTypeError("CPU numbers must be distinct and nonnegative")
+    return sorted(cpus)
+
+
+def pin(cpu, *, contention=False, cpus=None, check_only=False):
+    # Only change affinity after building. Child processes inherit the mask.
+    linux = hasattr(os, "sched_getaffinity")
+    if linux:
+        allowed = os.sched_getaffinity(0)
+    elif os.name == "nt":
         import ctypes as ct
         kernel = ct.WinDLL("kernel32", use_last_error=True)
         process = ct.c_void_p(-1)
         mask, system = ct.c_size_t(), ct.c_size_t()
         if not kernel.GetProcessAffinityMask(process, ct.byref(mask), ct.byref(system)):
             raise ct.WinError(ct.get_last_error())
-        selected = (mask.value & -mask.value).bit_length() - 1 if cpu is None else cpu
-        if not (mask.value >> selected) & 1:
-            raise ValueError("requested CPU outside process affinity")
-        if not kernel.SetProcessAffinityMask(process, ct.c_size_t(1 << selected)):
-            raise ct.WinError(ct.get_last_error())
+        allowed = {i for i in range(mask.value.bit_length()) if mask.value >> i & 1}
+    else:
+        if cpu is not None or cpus is not None:
+            raise ValueError("CPU pinning unavailable on this OS")
+        return None
+    selected = (cpus or sorted(allowed)) if contention else [min(allowed) if cpu is None else cpu]
+    if not allowed.issuperset(selected):
+        raise ValueError("requested CPU outside process affinity")
+    if check_only:
         return selected
-    if cpu is not None:
-        raise ValueError("CPU pinning unavailable on this OS")
-    return None
+    if linux:
+        os.sched_setaffinity(0, selected)
+        if os.sched_getaffinity(0) != set(selected):
+            raise ValueError("could not set requested CPU affinity")
+    else:
+        if not kernel.SetProcessAffinityMask(process, ct.c_size_t(sum(1 << i for i in selected))):
+            raise ct.WinError(ct.get_last_error())
+    return selected if contention else selected[0]
 
 
 def cpu_name():
@@ -291,8 +310,10 @@ def report(data):
              f"{data['cpu']} · {data['os']} · {len(data['rounds'])} paired rounds",
              f"{data['rustc'].splitlines()[0]} · {data['target']} · harness {data['harness_sha256'][:12]}",
              "", "Cargo rustflags for both builds", "", "    " + json.dumps(data["rustflags"]["base"]),
-             "", "Geometric means per operation. Brackets show observed ranges across processes.",
-             "", "| Case | Base ns | Candidate ns | Candidate/base [range] | A/A range | Scratch peak B |",
+             "", "Geometric means per operation. Brackets show observed ranges across processes."]
+    if data.get("study") == "contention":
+        return "\n".join(lines + study.contention_table(data)) + "\n"
+    lines += ["", "| Case | Base ns | Candidate ns | Candidate/base [range] | A/A range | Scratch peak B |",
              "|---|---:|---:|---:|---:|---:|"]
     for name, s in data["summary"].items():
         r, noise = s["paired_ratios"], s["aa_ratios"]
@@ -337,17 +358,30 @@ def main():
     parser.add_argument("candidate")
     parser.add_argument("--out", type=Path, required=True, help="new output directory")
     parser.add_argument("--cpu", type=int)
+    parser.add_argument("--cpus", type=cpu_list, help="logical CPU set for contention, e.g. 0,2,4,6")
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--quick", action="store_true", help="short smoke measurements")
     parser.add_argument("--profile", choices=["release", "bench"], default="release")
     parser.add_argument("--vary", help="compare default with comma-separated one-factor variants")
     parser.add_argument("--cases", help="comma-separated exact case names for native timings")
-    parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC"],
-                        help="Phase 2 workloads or a pair of pinned #17 variants")
+    parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC", "pool", "contention"],
+                        help="Phase 2 workloads, pool release, contention or pinned #17 variants")
     parser.add_argument("--inspect", action="store_true", help="keep binaries and objdump output")
     parser.add_argument("--counters", action="store_true", help="request optional Linux perf events")
     parser.add_argument("--callgrind", action="store_true", help="also profile under Linux")
     args = parser.parse_args()
+    contention = args.study == "contention"
+    if contention and (args.cpu is not None or args.counters or args.callgrind):
+        parser.error("contention uses wall time only and accepts --cpus instead of --cpu")
+    if args.cpus is not None and not contention:
+        parser.error("--cpus requires --study contention")
+    if contention:
+        try:
+            available = pin(None, contention=True, cpus=args.cpus, check_only=True)
+        except ValueError as error:
+            parser.error(str(error))
+    if contention and args.vary and "noinline" in args.vary.split(","):
+        parser.error("noinline only applies to the single-thread measurement callback")
     if args.rounds < 2 or args.rounds % 2:
         parser.error("use an even number of rounds >= 2 for balanced order")
     if args.callgrind and sys.platform != "linux":
@@ -360,7 +394,7 @@ def main():
     out = args.out.resolve()
     if out.exists():
         parser.error(f"--out already exists: {out}")
-    pair = args.study if args.study and args.study != "baseline" else None
+    pair = args.study if args.study in ("AA", "AB", "BC", "AC") else None
     if pair and pair != "AA":
         for ref in (study.SCANNER, study.SCANNER + "^"):
             try:
@@ -389,12 +423,15 @@ def main():
                 builds={}, cpu=cpu_name(), os=platform.platform(),
                 profile=args.profile, features=["std"], allocator="System (global + forwarding probe)",
                 build_env=build_environment(),
-                criterion_args=flags, allocations={}, rounds=[], simulated_callgrind_per_op={})
+                criterion_args=flags, rounds=[], simulated_callgrind_per_op={})
     if args.study:
         data["study"] = args.study
     if pair:
         data["scanner"] = dict(pair=pair, patch=study.SCANNER)
+    if pair or args.study == "pool":
         data["work"] = {}
+    rows_key = "workloads" if contention else "allocations"
+    data[rows_key] = {}
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         binaries = {}
         compilers = {}
@@ -406,12 +443,15 @@ def main():
             if side == "base":
                 if selected is not None and (unknown := set(selected) - rows.keys()):
                     parser.error(f"unknown cases: {', '.join(sorted(unknown))}")
+                if contention and available and len(available) < max(rows[n]["workers"] for n in selected or rows):
+                    parser.error("select at least as many logical CPUs as workers or restrict --cases")
                 out.mkdir(parents=True)
             binaries[side] = binary
-            data["allocations"][side] = rows
-            if pair:
-                data["work"][side] = study.count_work(directory, variant, args.profile, rows)
-                if sha256(Path(binary)) != data["builds"][side]["executables"]["study"]["sha256"]:
+            data[rows_key][side] = rows
+            if "work" in data:
+                data["work"][side] = study.count_work(directory, variant or "pool", args.profile, rows)
+                target = "study" if pair else "pools"
+                if sha256(Path(binary)) != data["builds"][side]["executables"][target]["sha256"]:
                     raise ValueError("instrumentation replaced the native executable")
         try:
             compiler = common_compiler(compilers["base"], compilers["candidate"])
@@ -425,8 +465,8 @@ def main():
         data["cargo"] = {side: build["cargo"] for side, build in data["builds"].items()}
         data["target"], data["rustc"] = compiler.target, compiler.rustc
         data["rustflags"] = {side: info.rustflags for side, info in compilers.items()}
-        base, candidate = data["allocations"].values()
-        keys = ("seed", "items", "slots_per_group", "operations", "live_after")
+        base, candidate = data[rows_key].values()
+        keys = ("seed", "items", "slots_per_group", "operations", "workers" if contention else "live_after")
         if base.keys() != candidate.keys() or any(base[n][k] != candidate[n][k] for n in base for k in keys):
             raise ValueError("workloads differ between revisions")
         if args.inspect:
@@ -438,12 +478,15 @@ def main():
                     Path(tmp) / side, out / "callgrind" / side, base, args.profile)
         if selected is not None:
             base = {name: base[name] for name in selected}
+        if selected is not None or args.study in ("pool", "contention"):
             flags.append("^operations/(" + "|".join(map(re.escape, base)) + ")$")
         if args.callgrind and args.study:
             for side, binary in binaries.items():
                 data["simulated_callgrind_per_op"][side] = study.profile_cases(
                     binary, out / "callgrind" / side, base, per_operation)
-        data["affinity"] = pin(args.cpu)
+        data["affinity"] = pin(args.cpu, contention=contention, cpus=args.cpus)
+        if contention and data["affinity"] != available:
+            raise ValueError("available CPU set changed during the build")
         if args.counters:
             data["native_per_op"] = {side: counters(path, out / f"perf-{side}", base)
                                      for side, path in binaries.items()}

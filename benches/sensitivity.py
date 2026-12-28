@@ -78,6 +78,8 @@ def matrix(args, out):
         for key in ("cases", "cpu", "study"):
             if getattr(args, key) is not None:
                 command.extend(["--" + key, str(getattr(args, key))])
+        if args.cpus is not None:
+            command.extend(["--cpus", ",".join(map(str, args.cpus))])
         env = os.environ.copy()
         if runs:
             env.update(overrides(variant, args.profile, runs["default"]["rustflags"]["base"]))
