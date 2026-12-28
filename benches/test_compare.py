@@ -75,18 +75,83 @@ class ComparisonTests(unittest.TestCase):
 
     def test_native_case_accepts_perf_acknowledgements_with_and_without_nul(self):
         messages = output("cargo", "build", "--locked", "-p", "hive-benches",
-                          "--bench", "operations", "--bench", "study", "--bench", "pools", "--message-format=json")
+                          "--bench", "operations", "--bench", "study", "--bench", "pools",
+                          "--bench", "layout", "--message-format=json")
         binaries, _ = build_outputs(messages)
         with tempfile.TemporaryDirectory() as tmp:
             control, ack = (Path(tmp) / name for name in ("control", "ack"))
             for bench, case in [("operations", "read"), ("study", "erase_pinned_reverse_g64_k4"),
-                                ("pools", "pool_plain_forward_g64_k4")]:
+                                ("pools", "pool_plain_forward_g64_k4"), ("layout", "layout_trim_u8_natural")]:
                 for reply in (b"ack\n", b"ack\n\0"):
                     control.write_bytes(b"")
                     ack.write_bytes(reply * 32)
                     runs = output(binaries[bench], "--native-case", case, control, ack)
                     self.assertEqual(runs, "16")
                     self.assertEqual(control.read_bytes(), b"enable\ndisable\n" * 16)
+
+    def test_group_layout_lifecycle_and_storage(self):
+        # Exercise the real hook sites in an isolated checkout, including in
+        # shallow CI clones. Use the same harness for both accounting passes.
+        with tempfile.TemporaryDirectory(dir=snapshot_parent()) as tmp:
+            root = Path(tmp)
+            _, rows, _, _ = snapshot(root, "HEAD", harness(), "dev", "layout")
+            work = study.count_work(root, "layout", "dev", rows)
+        self.assertEqual(len(rows), 120)
+        for name, row in rows.items():
+            _, phase, kind, policy = name.split("_")
+            info = work[name]
+            n = row["items"]
+            self.assertEqual(info["index_width"], 1 if kind in ("zst", "u8", "u16") else 2, name)
+            if policy == "k128":
+                self.assertEqual(info["capacity"], info["groups"] * 128, name)
+            if kind == "aligned":
+                self.assertEqual(row["alignment"], 64)
+            if kind == "odd":
+                self.assertEqual(info["slot_padding"], info["capacity"])
+            if kind == "u8":
+                self.assertEqual(info["link_overhead"], info["capacity"])
+            self.assertEqual(row["scratch_allocs"], row["scratch_frees"], name)
+            self.assertEqual(row["live_after"], 0 if phase in ("reserve", "drop") else
+                             n - (n + 15) // 16 if phase.endswith("holes") else n, name)
+            if phase in ("grow", "reserve"):
+                self.assertEqual(row["setup_allocs"], 0, name)
+                self.assertGreater(row["hive_allocs"], 0, name)
+            else:
+                self.assertGreater(row["setup_allocs"], 0, name)
+                self.assertEqual(row["hive_allocs"], 0, name)
+            if phase == "trim":
+                self.assertGreater(info["groups_freed"], 0, name)
+                self.assertLess(row["capacity_after"], row["capacity_before"], name)
+            elif phase == "drop":
+                self.assertEqual(info["groups_freed"], info["groups"], name)
+                self.assertEqual(row["hive_frees"], row["setup_allocs"], name)
+                self.assertEqual(row["hive_live"], 0, name)
+            else:
+                self.assertEqual(row["hive_frees"], 0, name)
+            self.assertEqual(info["bytes_per_live"] is None, phase == "reserve", name)
+        lines = study.tables(dict(study="layout", allocations=dict(base=rows, candidate=rows),
+                                  work=dict(base=work, candidate=work), summary={"layout_reserve_u8_k128": {}}))
+        self.assertIn("Setup allocs", "\n".join(lines))
+        self.assertIn("Allocs/group", "\n".join(lines))
+        self.assertIn("— → —", lines[-1])
+
+    def test_layout_counts_groups_independently_of_allocator_requests(self):
+        # Same two groups of four u32 slots, with two separate allocations
+        # per group or a single padded allocation per group.
+        row = dict(capacity_before=8, capacity_after=8, live_before=6, live_after=6,
+                   setup_frees=0, hive_bytes=0, hive_allocs=0, element_bytes=4)
+        for calls, headers, padding in [(4, 96, 0), (2, 80, 12)]:
+            requested = headers + 32 + 20 + padding
+            row.update(setup_live=requested, hive_live=requested, setup_allocs=calls)
+            counts = [2, 8, headers, 32, 20, 0, 0]
+            work = study.layout_work("example", row, counts)
+            self.assertEqual(work["allocs_per_group"], calls / 2)
+            self.assertEqual(work["layout_padding"], padding)
+            self.assertEqual(work["bytes_per_live"], requested / 6)
+            with self.assertRaisesRegex(ValueError, "layout bytes"):
+                study.layout_work("example", row, [2, 8, headers + 20, 32, 20, 0, 0])
+            with self.assertRaisesRegex(ValueError, "group capacity"):
+                study.layout_work("example", row, [2, 8, headers, 32, 20, 1, 4])
 
     def test_pool_release_accounting_and_worker_inventory(self):
         command = ("cargo", "run", "--quiet", "--locked", "-p", "hive-benches", "--bin", "allocations", "--")
