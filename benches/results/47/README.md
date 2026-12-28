@@ -181,6 +181,9 @@ that the counts still cover every group, including reserved groups.
 
 ## Reproduction and limitations
 
+Use a checkout of [a01c107](https://github.com/Librazy/hive/commit/a01c107598c2b412ed1da4585608c8eec86a3ac9)
+for the measured harness. The runner takes benchmark sources from that checkout.
+
 Both inputs are `482142abde507fe91904c3ee855230f289181ae1`, the post-#54
 reference. Harness SHA-256 is
 `4957a450f4d3df900603cb2268a28fca9ba43d570a35ce00f8a3a2974090c8a4`. Both builds use default features, the system allocator and
