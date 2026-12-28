@@ -7,6 +7,7 @@ use hive::{BlockCapacityLimits, Hive};
 use std::hint::black_box;
 
 mod application;
+pub mod blocks;
 pub mod layout;
 #[cfg(feature = "std")]
 pub mod pools;
