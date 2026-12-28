@@ -199,6 +199,33 @@ fn main() {
         return;
     }
     let header = "case,seed,slots_per_group,items,operations,live_after,capacity_after,setup_allocs,setup_frees,setup_bytes,setup_live,hive_allocs,hive_frees,hive_bytes,hive_live,scratch_allocs,scratch_frees,scratch_bytes,scratch_peak,peak_live,payload_setup,payload_allocs,payload_frees,payload_bytes,payload_live,payload_peak";
+    if mode.as_deref() == Some("--layout") {
+        use hive_benches::layout::{cases, ITEMS};
+        println!("element_bytes,alignment,live_before,capacity_before,{header}");
+        for c in cases() {
+            let mut probe = Probe::default();
+            METER.set(Some(Meter::default()));
+            let s = c.run_in(Forward, &mut probe);
+            print!(
+                "{},{},{},{},",
+                s.element_bytes, s.alignment, s.live_before, s.capacity_before
+            );
+            let operations = c.operations();
+            row(
+                c.name,
+                c.slots,
+                ITEMS,
+                operations,
+                (
+                    probe.initial,
+                    probe.measured,
+                    s.live_after,
+                    s.capacity_after,
+                ),
+            );
+        }
+        return;
+    }
     #[cfg(feature = "std")]
     if mode.as_deref() == Some("--pool") {
         println!("guard_bytes,{header}");
