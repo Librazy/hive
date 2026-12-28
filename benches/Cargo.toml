@@ -35,6 +35,12 @@ path = "study.rs"
 harness = false
 
 [[bench]]
+name = "pools"
+path = "pools.rs"
+harness = false
+required-features = ["std"]
+
+[[bench]]
 name = "gungraun_comparison"
 path = "gungraun_comparison.rs"
 harness = false

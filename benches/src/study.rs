@@ -183,7 +183,7 @@ pub fn cases() -> Vec<Study> {
     cases
 }
 
-fn shuffle(indices: &mut [usize], seed: &mut u64) {
+pub(crate) fn shuffle<T>(indices: &mut [T], seed: &mut u64) {
     for i in (1..indices.len()).rev() {
         *seed ^= *seed << 13;
         *seed ^= *seed >> 7;

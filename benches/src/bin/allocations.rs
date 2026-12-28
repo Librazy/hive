@@ -180,8 +180,45 @@ impl Window for Probe {
 }
 
 fn main() {
-    println!("case,seed,slots_per_group,items,operations,live_after,capacity_after,setup_allocs,setup_frees,setup_bytes,setup_live,hive_allocs,hive_frees,hive_bytes,hive_live,scratch_allocs,scratch_frees,scratch_bytes,scratch_peak,peak_live,payload_setup,payload_allocs,payload_frees,payload_bytes,payload_live,payload_peak");
-    if std::env::args().nth(1).as_deref() == Some("--study") {
+    let mode = std::env::args().nth(1);
+    #[cfg(feature = "std")]
+    if mode.as_deref() == Some("--contention") {
+        // Inventory only. The thread-local meter cannot see worker requests.
+        println!("case,seed,slots_per_group,items,operations,workers,guard_bytes");
+        for c in hive_benches::pools::cases(true) {
+            println!(
+                "{},{SEED},{},{},{},{},{}",
+                c.name,
+                c.slots,
+                c.items,
+                c.items,
+                c.workers,
+                c.guard_bytes()
+            );
+        }
+        return;
+    }
+    let header = "case,seed,slots_per_group,items,operations,live_after,capacity_after,setup_allocs,setup_frees,setup_bytes,setup_live,hive_allocs,hive_frees,hive_bytes,hive_live,scratch_allocs,scratch_frees,scratch_bytes,scratch_peak,peak_live,payload_setup,payload_allocs,payload_frees,payload_bytes,payload_live,payload_peak";
+    #[cfg(feature = "std")]
+    if mode.as_deref() == Some("--pool") {
+        println!("guard_bytes,{header}");
+        for c in hive_benches::pools::cases(false) {
+            let mut probe = Probe::default();
+            METER.set(Some(Meter::default()));
+            let (live, slots) = c.run_in(Forward, &mut probe);
+            print!("{},", c.guard_bytes());
+            row(
+                c.name,
+                c.slots,
+                c.items,
+                c.items,
+                (probe.initial, probe.measured, live, slots),
+            );
+        }
+        return;
+    }
+    println!("{header}");
+    if mode.as_deref() == Some("--study") {
         for case in cases() {
             let mut probe = Probe::default();
             METER.set(Some(Meter::default()));
