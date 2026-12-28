@@ -134,6 +134,8 @@ forward cases for all three worker counts.
   Native hardware counters, other physical CPUs and end-to-end insertion
   plus release costs remain untested.
 
+To reproduce the recorded harness, use a checkout of
+`e6254255f347036c27970cd87a96795e0f031367` (merged #73).
 From the repository root, use a fresh output path for each run. On Windows
 with PowerShell, use the following commands.
 
