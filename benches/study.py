@@ -1,5 +1,6 @@
 """Reproduce #17 on the post-#54 tree. Only temporary snapshots are patched."""
 
+import csv
 import json
 import os
 import subprocess
@@ -53,6 +54,24 @@ pub mod study_work {
     pub fn take() -> [usize; 7] { core::array::from_fn(|i| COUNTS[i].swap(0, Relaxed)) }
 }
 """)
+    if variant != "pool":
+        instrument_scanner(edit, variant)
+    site = "pub(crate) unsafe fn contains_address(&self, element: *const u8) -> bool {"
+    edit("src/group.rs", site, site + " crate::study_work::count(5);")
+    for path, site in [("benches/src/study.rs", "impl<T: Copy> Drop for Cheap<T> {"),
+                       ("benches/src/application.rs", "impl Drop for Dropped {"),
+                       ("benches/src/application.rs", "impl<A: Storage> Drop for Owned<A> {")]:
+        site += "\n    fn drop(&mut self) {"
+        edit(path, site, site + " hive::study_work::count(6);")
+    site = "start_measurement(self.initial);\n        f();"
+    edit("benches/src/bin/allocations.rs", site,
+         "hive::study_work::take();\n" + site + """
+        let work = hive::study_work::take();""")
+    site = "assert!(!self.measured.unmatched_free);"
+    edit("benches/src/bin/allocations.rs", site, site + ' eprintln!("hive-work {work:?}");')
+
+
+def instrument_scanner(edit, variant):
     scanner = "src/iter.rs" if variant == "A" else "src/skipfield.rs"
     edit(scanner, "if word == 0 {", "crate::study_work::count(usize::from(word != 0)); if word == 0 {")
     # The scalar loop also serves groups above the cutoff.
@@ -73,38 +92,29 @@ pub mod study_work {
         edit("src/hive.rs", site, site + " if first > 0 { crate::study_work::count(2); }")
     site = "index += g.skipfield_at(index) as usize;\n                    guard.dropped += 1;"
     edit("src/hive.rs", site, "crate::study_work::count(4); if g.skipfield_at(index) != 0 { crate::study_work::count(2); } " + site)
-    site = "pub(crate) unsafe fn contains_address(&self, element: *const u8) -> bool {"
-    edit("src/group.rs", site, site + " crate::study_work::count(5);")
-    for path, site in [("benches/src/study.rs", "impl<T: Copy> Drop for Cheap<T> {"),
-                       ("benches/src/application.rs", "impl<A: Storage> Drop for Owned<A> {")]:
-        site += "\n    fn drop(&mut self) {"
-        edit(path, site, site + " hive::study_work::count(6);")
-    site = "start_measurement(self.initial);\n        f();"
-    edit("benches/src/bin/allocations.rs", site,
-         "hive::study_work::take();\n" + site + """
-        let work = hive::study_work::take();""")
-    site = "assert!(!self.measured.unmatched_free);"
-    edit("benches/src/bin/allocations.rs", site, site + ' eprintln!("hive-work {work:?}");')
 
 
 def count_work(directory, variant, profile, rows):
     instrument(directory, variant)
+    suite = "--pool" if variant == "pool" else "--study"
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"))
     result = subprocess.run(["cargo", "run", "--quiet", "--locked", "--profile", profile,
-                             "-p", "hive-benches", "--bin", "allocations", "--", "--study"],
+                             "-p", "hive-benches", "--bin", "allocations", "--", suite],
                             cwd=directory, env=env, capture_output=True, encoding="utf-8")
     if result.returncode:
         raise RuntimeError(f"instrumented probe failed for {variant}: {result.stderr[-2000:]}")
     records = [json.loads(line.removeprefix("hive-work ")) for line in result.stderr.splitlines()
                if line.startswith("hive-work ")]
-    names = [line.partition(",")[0] for line in result.stdout.splitlines()[1:]]
+    names = [row["case"] for row in csv.DictReader(result.stdout.splitlines())]
     if names != list(rows):
         raise ValueError("instrumented workloads changed")
     work = {}
     for name, counts in zip(names, records, strict=True):
         work[name] = dict(zip(COUNTERS, counts, strict=True))
         expected = 0
-        if name.startswith("cycle_"):
+        if variant == "pool":
+            expected = 0 if "_plain_" in name else rows[name]["operations"]
+        elif name.startswith("cycle_"):
             expected = rows[name]["items"]
         elif name.startswith("clear_") and not name.startswith("clear_plain"):
             expected = rows[name]["operations"]
@@ -136,6 +146,22 @@ def profile_cases(binary, folder, cases, per_operation):
     return result
 
 
+def contention_table(data):
+    cpus = data["affinity"]
+    lines = ["", f"SyncPool release on logical CPUs {cpus if cpus else 'unavailable (OS scheduled)'}.",
+             "Wall time spans all workers. Allocation and work counters are disabled.", "",
+             "| Case | Workers | Guard B | ns/release | Releases/s | Ratio [range] | A/A range |",
+             "|---|---:|---:|---:|---:|---:|---:|"]
+    for name, s in data["summary"].items():
+        a, b = (rows[name] for rows in data["workloads"].values())
+        r, aa = s["paired_ratios"], s["aa_ratios"]
+        lines.append(f"| {name} | {a['workers']} | {a['guard_bytes']} → {b['guard_bytes']} | "
+                     f"{s['base_ns']:.2f} → {s['candidate_ns']:.2f} | "
+                     f"{s['base_ops_s']:.1f} → {s['candidate_ops_s']:.1f} | "
+                     f"{s['ratio']:.3f} [{min(r):.3f}, {max(r):.3f}] | {min(aa):.3f}–{max(aa):.3f} |")
+    return lines
+
+
 def tables(data):
     lines = []
     if "scanner" in data:
@@ -149,7 +175,17 @@ def tables(data):
         cells = [f"{a[k]} → {b[k]}" for k in ("setup_live", "hive_allocs", "hive_bytes",
                                              "hive_live", "scratch_bytes", "capacity_after")]
         lines.append(f"| {name} | {a['operations']} | " + " | ".join(cells) + " |")
-    if "work" in data:
+    if data.get("study") == "pool":
+        lines += ["", "Isolated release, base → candidate", "",
+                  "| Case | Guard B | Address checks/release | Destructors | Payload frees |", "|---|---:|---:|---:|---:|"]
+        for name in data["summary"]:
+            a, b = (rows[name] for rows in data["allocations"].values())
+            x, y = (rows[name] for rows in data["work"].values())
+            n = a["operations"]
+            lines.append(f"| {name} | {a['guard_bytes']} → {b['guard_bytes']} | "
+                         f"{x['group_checks']/n:.3f} → {y['group_checks']/n:.3f} | "
+                         f"{x['drops']} → {y['drops']} | {a['payload_frees']} → {b['payload_frees']} |")
+    elif "work" in data:
         lines += ["", "Instrumented work per batch (base → candidate)", "",
                   "| Case | Occupied words | Mixed words | Jumps | Tail visits | Scalar visits | Address checks | Drops |",
                   "|---|---:|---:|---:|---:|---:|---:|---:|"]
