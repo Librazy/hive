@@ -116,6 +116,14 @@ def extract_sources(directory, sha):
                 tree.extract(name, directory)
 
 
+def benchmark(suite):
+    if suite in ("pool", "contention"):
+        return "pools"
+    if suite == "layout":
+        return "layout"
+    return "study" if suite else "operations"
+
+
 def snapshot(directory, sha, files, profile, suite=None, variant=None):
     extract_sources(directory, sha)
     for name, data in files.items():
@@ -123,7 +131,7 @@ def snapshot(directory, sha, files, profile, suite=None, variant=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     study.apply_variant(directory, sha, variant)
-    bench = "pools" if suite in ("pool", "contention") else "study" if suite else "operations"
+    bench = benchmark(suite)
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"))
     build = subprocess.run(
         ["cargo", "build", "--locked", "--profile", profile, "-p", "hive-benches", "-vv",
@@ -139,7 +147,7 @@ def snapshot(directory, sha, files, profile, suite=None, variant=None):
                     cargo=output("cargo", "-V", cwd=directory),
                     executables={name: dict(sha256=sha256(Path(path)), bytes=Path(path).stat().st_size)
                                  for name, path in binaries.items()})
-    probe = ["--" + suite] if bench == "pools" else ["--study"] if suite else []
+    probe = ["--" + suite] if bench in ("pools", "layout") else ["--study"] if suite else []
     raw = output(binaries["allocations"], *probe, cwd=directory, env=env)
     return binaries[bench], parse_allocations(raw), compiler, metadata
 
@@ -364,8 +372,8 @@ def main():
     parser.add_argument("--profile", choices=["release", "bench"], default="release")
     parser.add_argument("--vary", help="compare default with comma-separated one-factor variants")
     parser.add_argument("--cases", help="comma-separated exact case names for native timings")
-    parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC", "pool", "contention"],
-                        help="Phase 2 workloads, pool release, contention or pinned #17 variants")
+    parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC", "pool", "contention", "layout"],
+                        help="Phase 2 workloads, pool release, contention, group layout or pinned #17 variants")
     parser.add_argument("--inspect", action="store_true", help="keep binaries and objdump output")
     parser.add_argument("--counters", action="store_true", help="request optional Linux perf events")
     parser.add_argument("--callgrind", action="store_true", help="also profile under Linux")
@@ -428,7 +436,7 @@ def main():
         data["study"] = args.study
     if pair:
         data["scanner"] = dict(pair=pair, patch=study.SCANNER)
-    if pair or args.study == "pool":
+    if pair or args.study in ("pool", "layout"):
         data["work"] = {}
     rows_key = "workloads" if contention else "allocations"
     data[rows_key] = {}
@@ -449,8 +457,8 @@ def main():
             binaries[side] = binary
             data[rows_key][side] = rows
             if "work" in data:
-                data["work"][side] = study.count_work(directory, variant or "pool", args.profile, rows)
-                target = "study" if pair else "pools"
+                data["work"][side] = study.count_work(directory, variant or args.study, args.profile, rows)
+                target = benchmark(args.study)
                 if sha256(Path(binary)) != data["builds"][side]["executables"][target]["sha256"]:
                     raise ValueError("instrumentation replaced the native executable")
         try:
@@ -467,6 +475,8 @@ def main():
         data["rustflags"] = {side: info.rustflags for side, info in compilers.items()}
         base, candidate = data[rows_key].values()
         keys = ("seed", "items", "slots_per_group", "operations", "workers" if contention else "live_after")
+        if args.study == "layout":
+            keys += ("element_bytes", "alignment", "live_before")
         if base.keys() != candidate.keys() or any(base[n][k] != candidate[n][k] for n in base for k in keys):
             raise ValueError("workloads differ between revisions")
         if args.inspect:
