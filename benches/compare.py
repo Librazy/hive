@@ -32,7 +32,7 @@ def output(*cmd, cwd=ROOT, **kwargs):
 def harness():
     paths = ["benches/diagnostics.py", "benches/sensitivity.py", "benches/Cargo.toml",
              "benches/build.rs", "benches/operations.rs", "benches/common.rs", "benches/study.rs",
-             "benches/study.py", "benches/pools.rs", "benches/measure.rs", "benches/layout.rs",
+             "benches/study.py", "benches/pools.rs", "benches/measure.rs", "benches/layout.rs", "benches/blocks.rs",
              "benches/comparison.rs", "benches/gungraun_comparison.rs", "benches/compare.py"]
     paths.extend(p.relative_to(ROOT).as_posix() for p in (ROOT / "benches/src").rglob("*.rs"))
     files = {p: (ROOT / p).read_bytes() for p in sorted(paths)}
@@ -119,8 +119,8 @@ def extract_sources(directory, sha):
 def benchmark(suite):
     if suite in ("pool", "contention"):
         return "pools"
-    if suite == "layout":
-        return "layout"
+    if suite in ("layout", "blocks"):
+        return suite
     return "study" if suite else "operations"
 
 
@@ -147,7 +147,7 @@ def snapshot(directory, sha, files, profile, suite=None, variant=None):
                     cargo=output("cargo", "-V", cwd=directory),
                     executables={name: dict(sha256=sha256(Path(path)), bytes=Path(path).stat().st_size)
                                  for name, path in binaries.items()})
-    probe = ["--" + suite] if bench in ("pools", "layout") else ["--study"] if suite else []
+    probe = ["--" + suite] if bench in ("pools", "layout", "blocks") else ["--study"] if suite else []
     raw = output(binaries["allocations"], *probe, cwd=directory, env=env)
     return binaries[bench], parse_allocations(raw), compiler, metadata
 
@@ -372,8 +372,8 @@ def main():
     parser.add_argument("--profile", choices=["release", "bench"], default="release")
     parser.add_argument("--vary", help="compare default with comma-separated one-factor variants")
     parser.add_argument("--cases", help="comma-separated exact case names for native timings")
-    parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC", "pool", "contention", "layout"],
-                        help="Phase 2 workloads, pool release, contention, group layout or pinned #17 variants")
+    parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC", "pool", "contention", "layout", "blocks"],
+                        help="Phase 2 workloads, pool release, contention, group layout, reshape/splice or pinned #17 variants")
     parser.add_argument("--inspect", action="store_true", help="keep binaries and objdump output")
     parser.add_argument("--counters", action="store_true", help="request optional Linux perf events")
     parser.add_argument("--callgrind", action="store_true", help="also profile under Linux")
@@ -436,7 +436,7 @@ def main():
         data["study"] = args.study
     if pair:
         data["scanner"] = dict(pair=pair, patch=study.SCANNER)
-    if pair or args.study in ("pool", "layout"):
+    if pair or args.study in ("pool", "layout", "blocks"):
         data["work"] = {}
     rows_key = "workloads" if contention else "allocations"
     data[rows_key] = {}
@@ -477,6 +477,8 @@ def main():
         keys = ("seed", "items", "slots_per_group", "operations", "workers" if contention else "live_after")
         if args.study == "layout":
             keys += ("element_bytes", "alignment", "live_before")
+        if args.study == "blocks":
+            keys += ("groups", "incompatible", "live_incompatible", "capacity_before", "source_retained")
         if base.keys() != candidate.keys() or any(base[n][k] != candidate[n][k] for n in base for k in keys):
             raise ValueError("workloads differ between revisions")
         if args.inspect:

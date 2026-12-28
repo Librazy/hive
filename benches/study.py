@@ -1,4 +1,4 @@
-"""Reproduce #17 on the post-#54 tree. Only temporary snapshots are patched."""
+"""Measure Phase 2 workloads and reproduce #17. Only temporary snapshots are patched."""
 
 import csv
 import json
@@ -58,6 +58,19 @@ pub mod study_work {
     if variant == "layout":
         instrument_layout(edit)
         return
+    if variant == "blocks":
+        instrument_blocks(edit)
+    else:
+        instrument_lookup_and_drops(edit, variant)
+    site = "start_measurement(self.initial);\n        f();"
+    edit("benches/src/bin/allocations.rs", site,
+         "hive::study_work::take();\n" + site + """
+        let work = hive::study_work::take();""")
+    site = "assert!(!self.measured.unmatched_free);"
+    edit("benches/src/bin/allocations.rs", site, site + ' eprintln!("hive-work {work:?}");')
+
+
+def instrument_lookup_and_drops(edit, variant):
     if variant != "pool":
         instrument_scanner(edit, variant)
     site = "pub(crate) unsafe fn contains_address(&self, element: *const u8) -> bool {"
@@ -67,12 +80,36 @@ pub mod study_work {
                        ("benches/src/application.rs", "impl<A: Storage> Drop for Owned<A> {")]:
         site += "\n    fn drop(&mut self) {"
         edit(path, site, site + " hive::study_work::count(6);")
-    site = "start_measurement(self.initial);\n        f();"
-    edit("benches/src/bin/allocations.rs", site,
-         "hive::study_work::take();\n" + site + """
-        let work = hive::study_work::take();""")
-    site = "assert!(!self.measured.unmatched_free);"
-    edit("benches/src/bin/allocations.rs", site, site + ' eprintln!("hive-work {work:?}");')
+
+
+BLOCK_COUNTERS = ("values_moved", "bytes_moved", "reshape_checks", "source_checks",
+                  "source_capacity_visits", "source_reserved_visits", "dest_erasure_visits")
+
+
+def instrument_blocks(edit):
+    path = "src/hive.rs"
+    site = "core::ptr::copy_nonoverlapping(cur.element, slot.as_mut_ptr(), 1);"
+    edit(path, site, site + """
+                    crate::study_work::count(0);
+                    crate::study_work::add(1, core::mem::size_of::<T>());""")
+    check = "if (*gp).capacity < limits.min || (*gp).capacity > limits.max {\n                    "
+    # Count the first destination node too, even for a one-node list.
+    for counter, site in [(2, check + "return false;"),
+                          (3, check + "return Err(IncompatibleSplice);"),
+                          (4, "                capacity += (*gp).capacity as usize;"),
+                          (5, "source.capacity += (*gp).capacity as usize;"),
+                          (6, "let mut tail = dest_head;"),
+                          (6, "tail = next;")]:
+        edit(path, site, f"crate::study_work::count({counter}); " + site)
+
+
+def block_work(name, row, counts):
+    work = dict(zip(BLOCK_COUNTERS, counts, strict=True))
+    if work["bytes_moved"] != 8 * work["values_moved"] or work["values_moved"] < row["live_incompatible"]:
+        raise ValueError(f"{name}: inconsistent u64 moves")
+    if name.startswith("splice_") and row["capacity_after"] + row["source_retained"] != row["capacity_before"]:
+        raise ValueError(f"{name}: inconsistent splice capacity")
+    return work
 
 
 def instrument_layout(edit):
@@ -144,7 +181,7 @@ def instrument_scanner(edit, variant):
 
 def count_work(directory, variant, profile, rows):
     instrument(directory, variant)
-    suite = "--" + variant if variant in ("pool", "layout") else "--study"
+    suite = "--" + variant if variant in ("pool", "layout", "blocks") else "--study"
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"))
     result = subprocess.run(["cargo", "run", "--quiet", "--locked", "--profile", profile,
                              "-p", "hive-benches", "--bin", "allocations", "--", suite],
@@ -157,12 +194,13 @@ def count_work(directory, variant, profile, rows):
     names = [row["case"] for row in measured]
     if names != list(rows):
         raise ValueError("instrumented workloads changed")
-    if variant == "layout":
+    if variant in ("layout", "blocks"):
         for row in measured:
             name = row.pop("case")
             if {k: int(v) for k, v in row.items()} != rows[name]:
                 raise ValueError(f"{name}: instrumented storage changed")
-        return {name: layout_work(name, rows[name], counts)
+        validate = layout_work if variant == "layout" else block_work
+        return {name: validate(name, rows[name], counts)
                 for name, counts in zip(names, records, strict=True)}
     work = {}
     for name, counts in zip(names, records, strict=True):
@@ -247,6 +285,16 @@ def tables(data):
             keys = ("groups", "groups_freed", "allocs_per_group", "bytes_per_live", "header_bytes",
                     "skipfield_bytes", "link_overhead", "slot_padding", "layout_padding")
             cells = [f"{format_metric(a[k])} → {format_metric(b[k])}" for k in keys]
+            lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    elif data.get("study") == "blocks":
+        lines += ["", "Group management per batch (base → candidate). Retained slots sum all emptied sources.", "",
+                  "| Case | Groups | Incompatible groups | Live there | Retained slots | Values moved | Bytes moved | Reshape checks | Source checks | Source capacity visits | Source reserved visits | Destination erasure visits |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        for name in data["summary"]:
+            row = data["allocations"]["base"][name]
+            a, b = (side[name] for side in data["work"].values())
+            cells = [str(row[k]) for k in ("groups", "incompatible", "live_incompatible", "source_retained")]
+            cells.extend(f"{a[k]} → {b[k]}" for k in BLOCK_COUNTERS)
             lines.append(f"| {name} | " + " | ".join(cells) + " |")
     elif data.get("study") == "pool":
         lines += ["", "Isolated release, base → candidate", "",
