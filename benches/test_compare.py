@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import study
 from compare import (Compiler, build_environment, build_outputs, cargo_messages, common_build,
-                     common_compiler, extract_sources, harness, main,
+                     common_compiler, extract_sources, harness, main, pin,
                      output, parse_allocations, per_operation, read_profiles, report,
                      round_schedule, snapshot, snapshot_parent, summarize)
 from diagnostics import parse_stat, profiles
@@ -75,17 +75,88 @@ class ComparisonTests(unittest.TestCase):
 
     def test_native_case_accepts_perf_acknowledgements_with_and_without_nul(self):
         messages = output("cargo", "build", "--locked", "-p", "hive-benches",
-                          "--bench", "operations", "--bench", "study", "--message-format=json")
+                          "--bench", "operations", "--bench", "study", "--bench", "pools", "--message-format=json")
         binaries, _ = build_outputs(messages)
         with tempfile.TemporaryDirectory() as tmp:
             control, ack = (Path(tmp) / name for name in ("control", "ack"))
-            for bench, case in [("operations", "read"), ("study", "erase_pinned_reverse_g64_k4")]:
+            for bench, case in [("operations", "read"), ("study", "erase_pinned_reverse_g64_k4"),
+                                ("pools", "pool_plain_forward_g64_k4")]:
                 for reply in (b"ack\n", b"ack\n\0"):
                     control.write_bytes(b"")
                     ack.write_bytes(reply * 32)
                     runs = output(binaries[bench], "--native-case", case, control, ack)
                     self.assertEqual(runs, "16")
                     self.assertEqual(control.read_bytes(), b"enable\ndisable\n" * 16)
+
+    def test_pool_release_accounting_and_worker_inventory(self):
+        command = ("cargo", "run", "--quiet", "--locked", "-p", "hive-benches", "--bin", "allocations", "--")
+        single = parse_allocations(output(*command, "--pool"))
+        self.assertEqual(len(single), 198)
+        for name, row in single.items():
+            groups, slots = (int(part[1:]) for part in name.split("_")[-2:])
+            n = groups * slots
+            self.assertGreater(row["guard_bytes"], 0, name)
+            self.assertEqual((row["items"], row["operations"], row["live_after"], row["capacity_after"]),
+                             (n, n, 0, n), name)
+            self.assertGreater(row["setup_live"], 0, name)
+            self.assertEqual(row["scratch_allocs"], row["scratch_frees"], name)
+            frees = n if "_owned_" in name else 0
+            self.assertEqual((row["payload_setup"], row["payload_frees"], row["payload_live"]),
+                             (8 * frees, frees, 0), name)
+        workers = parse_allocations(output(*command, "--contention"))
+        self.assertEqual(len(workers), 18)
+        for name, row in workers.items():
+            self.assertTrue(name.startswith("sync_"))
+            self.assertEqual(row["workers"], int(name.split("_w")[-1]))
+            self.assertIn(row["workers"], (1, 2, 4))
+            self.assertEqual(row["operations"], 100000)
+            self.assertNotIn("scratch_allocs", row)
+            self.assertEqual(row["guard_bytes"], single["sync_plain_random_g100_k1000"]["guard_bytes"])
+
+    def test_pool_work_reads_case_by_name_and_checks_destructors(self):
+        name = "sync_owned_random_g100_k1000"
+        rows = {name: {"operations": 100000}}
+        for drops in (100000, 0):
+            result = subprocess.CompletedProcess([], 0, f"guard_bytes,case\n16,{name}\n",
+                                                 f"hive-work [0, 0, 0, 0, 0, 123456, {drops}]\n")
+            with patch("study.instrument"), patch("study.subprocess.run", return_value=result):
+                if drops:
+                    work = study.count_work(Path("."), "pool", "release", rows)
+                    self.assertEqual(work[name]["group_checks"], 123456)
+                else:
+                    with self.assertRaisesRegex(ValueError, "destructors"):
+                        study.count_work(Path("."), "pool", "release", rows)
+
+    def test_contention_affinity_keeps_the_cpu_set(self):
+        with (
+            patch.object(os, "sched_getaffinity", create=True, side_effect=[{2, 4, 8}, {2, 4, 8}, {2, 8}]),
+            patch.object(os, "sched_setaffinity", create=True) as set_mask,
+        ):
+            self.assertEqual(pin(None, contention=True, check_only=True), [2, 4, 8])
+            set_mask.assert_not_called()
+            self.assertEqual(pin(None, contention=True, cpus=[2, 8]), [2, 8])
+            set_mask.assert_called_once_with(0, [2, 8])
+
+    def test_contention_rejects_misleading_measurements_before_writing(self):
+        for flags in (["--cpu", "2"], ["--counters"], ["--callgrind"], ["--vary", "noinline"],
+                      ["--cpus", "2,2"], ["--cpus", "2,9"], ["--cpus", "2,4"]):
+            with (
+                self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp,
+                patch("sys.argv", ["compare", "a", "b", "--out", tmp + "/run", "--study", "contention", *flags]),
+                patch("sys.stderr", new_callable=io.StringIO) as err,
+                patch.object(os, "sched_getaffinity", create=True, return_value={2, 4, 6, 8}),
+                patch("compare.output", return_value="sha"),
+                patch("compare.snapshot", return_value=("binary", {"case": {"workers": 4}}, None, {})) as build,
+            ):
+                with self.assertRaises(SystemExit) as failure:
+                    main()
+                self.assertEqual(failure.exception.code, 2)
+                if flags == ["--cpus", "2,4"]:
+                    build.assert_called_once()
+                    self.assertIn("as many logical CPUs as workers", err.getvalue())
+                else:
+                    build.assert_not_called()
+                self.assertFalse((Path(tmp) / "run").exists())
 
     def test_study_layouts_erase_sweeps_and_scratch(self):
         cases = parse_allocations(output("cargo", "run", "--quiet", "--locked", "-p", "hive-benches",

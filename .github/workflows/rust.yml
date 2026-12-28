@@ -84,6 +84,7 @@ jobs:
       run: |
         cargo test --locked -p hive-benches
         cargo test --locked -p hive-benches --bench operations
+        cargo test --locked -p hive-benches --bench pools
         cargo test --locked -p hive-benches --bench comparison -- element_access
         python3 -B -X warn_default_encoding -W error::EncodingWarning benches/test_compare.py
 
