@@ -192,8 +192,9 @@ the published allocation and work counts for every case. Timings and
 Callgrind events still refer to the original builds.
 
 For historical reproduction only, apply the [source patch](measured-harness.patch)
-once in a disposable LF checkout of this revision. It restores the measured
-harness for the standalone runner. Use a fresh shell with the settings below
+once in a disposable LF checkout of `f0335e4730be71ac10dda104a2e54f400a56432b`.
+It restores the measured harness for the standalone runner.
+Use a fresh shell with the settings below
 so the historical runner also archives LF sources. Use the unpatched tree
 for tests and new comparisons.
 
