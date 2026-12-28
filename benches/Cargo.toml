@@ -35,6 +35,11 @@ path = "study.rs"
 harness = false
 
 [[bench]]
+name = "blocks"
+path = "blocks.rs"
+harness = false
+
+[[bench]]
 name = "layout"
 path = "layout.rs"
 harness = false
