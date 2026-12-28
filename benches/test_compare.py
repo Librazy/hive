@@ -221,9 +221,14 @@ class ComparisonTests(unittest.TestCase):
                 self.assertFalse((Path(tmp) / "run").exists())
 
     def test_archive_keeps_committed_line_endings_with_autocrlf(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(
-            os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="true"
-        ):
+        # Restoring os.environ via putenv can delete empty Git config values
+        # on Windows. Limit the override to these subprocesses.
+        env = os.environ.copy()
+        i = int(env.get("GIT_CONFIG_COUNT", "0"))
+        env.update({"GIT_CONFIG_COUNT": str(i + 1), f"GIT_CONFIG_KEY_{i}": "core.autocrlf",
+                    f"GIT_CONFIG_VALUE_{i}": "true"})
+        with tempfile.TemporaryDirectory() as tmp, patch(
+                "compare.subprocess.check_output", partial(subprocess.check_output, env=env)):
             root = Path(tmp)
             extract_sources(root, "HEAD")
             for name in ("src/iter.rs", "src/skipfield.rs", "src/hive.rs"):
@@ -452,7 +457,7 @@ class ComparisonTests(unittest.TestCase):
             "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET",
             "CARGO_PROFILE_BENCH_LTO", "CARGO_ENCODED_RUSTFLAGS",
         ], "1")
-        with patch.dict(os.environ, dict(overrides, HIVE_TOKEN="private"), clear=True):
+        with patch.object(os, "environ", dict(overrides, HIVE_TOKEN="private")):
             self.assertEqual(build_environment(), overrides)
 
     def test_harness_normalizes_checkout_line_endings(self):
