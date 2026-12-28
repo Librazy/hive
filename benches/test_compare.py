@@ -16,7 +16,7 @@ from compare import (Compiler, build_environment, build_outputs, cargo_messages,
                      common_compiler, extract_sources, harness, main, pin,
                      output, parse_allocations, per_operation, read_profiles, report,
                      round_schedule, snapshot, snapshot_parent, summarize)
-from diagnostics import parse_stat, profiles
+from diagnostics import parse_stat, profiles, sha256
 from sensitivity import digest, overrides, warnings
 
 
@@ -76,18 +76,68 @@ class ComparisonTests(unittest.TestCase):
     def test_native_case_accepts_perf_acknowledgements_with_and_without_nul(self):
         messages = output("cargo", "build", "--locked", "-p", "hive-benches",
                           "--bench", "operations", "--bench", "study", "--bench", "pools",
-                          "--bench", "layout", "--message-format=json")
+                          "--bench", "layout", "--bench", "blocks", "--message-format=json")
         binaries, _ = build_outputs(messages)
         with tempfile.TemporaryDirectory() as tmp:
             control, ack = (Path(tmp) / name for name in ("control", "ack"))
             for bench, case in [("operations", "read"), ("study", "erase_pinned_reverse_g64_k4"),
-                                ("pools", "pool_plain_forward_g64_k4"), ("layout", "layout_trim_u8_natural")]:
+                                ("pools", "pool_plain_forward_g64_k4"), ("layout", "layout_trim_u8_natural"),
+                                ("blocks", "reshape_few_holes_partial")]:
                 for reply in (b"ack\n", b"ack\n\0"):
                     control.write_bytes(b"")
                     ack.write_bytes(reply * 32)
                     runs = output(binaries[bench], "--native-case", case, control, ack)
                     self.assertEqual(runs, "16")
                     self.assertEqual(control.read_bytes(), b"enable\ndisable\n" * 16)
+
+    def test_block_moves_and_splice_list_visits(self):
+        with tempfile.TemporaryDirectory(dir=snapshot_parent()) as tmp:
+            root = Path(tmp)
+            binary, rows, _, metadata = snapshot(root, "HEAD", harness(), "dev", "blocks")
+            work = study.count_work(root, "blocks", "dev", rows)
+            self.assertEqual(sha256(Path(binary)), metadata["executables"]["blocks"]["sha256"])
+        self.assertEqual(len(rows), 28)
+        # Check the current implementation independently of the hooks. Update
+        # these expectations together with the counters when landing #48.
+        for name, row in rows.items():
+            self.assertEqual(row["items"], row["live_after"], name)
+            self.assertEqual(row["scratch_bytes"], 0, name)
+            if name.startswith("reshape_"):
+                _, mix, pattern, tail = name.split("_")
+                bad = {"all": 0, "few": 2, "many": 48}[mix]
+                per_group = 112 if pattern == "holes" else 128
+                missing = (15 if pattern == "holes" else 17) if tail == "partial" else 0
+                live = 64 * per_group - missing
+                self.assertEqual((row["groups"], row["incompatible"], row["operations"]), (64, bad, 1), name)
+                self.assertEqual(row["items"], live, name)
+                self.assertEqual(row["live_incompatible"], bad * per_group - missing if bad else 0, name)
+                self.assertEqual(row["capacity_before"], 8192, name)
+                self.assertEqual(row["capacity_after"], live if bad else 8192, name)
+                self.assertEqual(row["hive_allocs"] > 0, bool(bad), name)
+                moved = live if bad else 0
+                expected = [moved, 8 * moved, 1 if bad else 64, 0, 0, 0, 0]
+            else:
+                _, pattern, g, s, r = name.split("_")
+                groups, per_source, spare = (int(v[1:]) for v in (g, s, r))
+                calls = groups // per_source
+                self.assertEqual((row["groups"], row["operations"]), (groups, calls), name)
+                self.assertEqual(row["items"], groups * (7 if pattern == "holes" else 8), name)
+                self.assertEqual(row["source_retained"], 8 * spare * calls, name)
+                self.assertEqual(row["capacity_after"], 8 * groups, name)
+                self.assertEqual(row["hive_allocs"] + row["hive_frees"], 0, name)
+                visits = per_source * calls * (calls - 1) // 2 if pattern == "holes" else 0
+                expected = [0, 0, 0, groups, groups, spare * calls, visits]
+            self.assertEqual(list(work[name].values()), expected, name)
+        lines = study.tables(dict(study="blocks", allocations=dict(base=rows, candidate=rows),
+                                  work=dict(base=work, candidate=work), summary={"splice_holes_g8192_s1_r2": {}}))
+        self.assertIn("Destination erasure visits", "\n".join(lines))
+        self.assertIn("33550336 → 33550336", lines[-1])
+
+    def test_block_work_rejects_changed_allocation_rows(self):
+        result = subprocess.CompletedProcess([], 0, "case,hive_allocs\nexample,2\n", "hive-work [0,0,0,0,0,0,0]\n")
+        with patch("study.instrument"), patch("study.subprocess.run", return_value=result):
+            with self.assertRaisesRegex(ValueError, "instrumented storage changed"):
+                study.count_work(Path("."), "blocks", "dev", {"example": {"hive_allocs": 1}})
 
     def test_group_layout_lifecycle_and_storage(self):
         # Exercise the real hook sites in an isolated checkout, including in
