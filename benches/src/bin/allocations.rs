@@ -199,6 +199,37 @@ fn main() {
         return;
     }
     let header = "case,seed,slots_per_group,items,operations,live_after,capacity_after,setup_allocs,setup_frees,setup_bytes,setup_live,hive_allocs,hive_frees,hive_bytes,hive_live,scratch_allocs,scratch_frees,scratch_bytes,scratch_peak,peak_live,payload_setup,payload_allocs,payload_frees,payload_bytes,payload_live,payload_peak";
+    if mode.as_deref() == Some("--blocks") {
+        println!("groups,incompatible,live_incompatible,capacity_before,source_retained,{header}");
+        for c in hive_benches::blocks::cases() {
+            let mut probe = Probe::default();
+            METER.set(Some(Meter::default()));
+            let state = c.run_in(Forward, &mut probe);
+            print!(
+                "{},{},{},{},{},",
+                c.groups,
+                state.incompatible,
+                state.live_incompatible,
+                state.capacity_before,
+                state.retained
+            );
+            let slots = c.slots();
+            let operations = c.operations();
+            row(
+                c.name,
+                slots,
+                state.live,
+                operations,
+                (
+                    probe.initial,
+                    probe.measured,
+                    state.live,
+                    state.capacity_after,
+                ),
+            );
+        }
+        return;
+    }
     if mode.as_deref() == Some("--layout") {
         use hive_benches::layout::{cases, ITEMS};
         println!("element_bytes,alignment,live_before,capacity_before,{header}");
