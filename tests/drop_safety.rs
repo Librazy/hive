@@ -38,6 +38,58 @@ fn clear_panic_does_not_drop_element_twice() {
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
 #[test]
+fn clear_word_scan_panic_preserves_the_unvisited_suffix() {
+    thread_local! {
+        static PANIC_AT: Cell<Option<u32>> = const { Cell::new(None) };
+        static DROPS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[repr(transparent)]
+    struct Tracked<T: Copy + Into<u32>>(T);
+
+    impl<T: Copy + Into<u32>> Drop for Tracked<T> {
+        fn drop(&mut self) {
+            let id = self.0.into();
+            DROPS.with_borrow_mut(|drops| drops.push(id));
+            assert_ne!(PANIC_AT.get(), Some(id), "destructor panic");
+        }
+    }
+
+    fn check<T: Copy + Into<u32>>(make: impl Fn(u32) -> T, panic_at: u32) {
+        let mut hive = Hive::try_new(BlockCapacityLimits::new(64, 64)).unwrap();
+        hive.extend((0..147).map(|id| Tracked(make(id))));
+        // Keep four holes in each full group and only one in the partial tail.
+        hive.retain(|item| {
+            let id = item.0.into();
+            id % 16 != 0 || id == 144
+        });
+        let live: Vec<u32> = hive.iter().map(|item| item.0.into()).collect();
+        let panic_pos = live.iter().position(|&id| id == panic_at).unwrap();
+        DROPS.with_borrow_mut(Vec::clear);
+        PANIC_AT.set(Some(panic_at));
+        assert!(catch_unwind(AssertUnwindSafe(|| hive.clear())).is_err());
+        PANIC_AT.set(None);
+
+        DROPS.with_borrow(|drops| assert_eq!(drops, &live[..=panic_pos]));
+        let suffix = &live[panic_pos + 1..];
+        assert_eq!(hive.len(), suffix.len());
+        assert!(hive
+            .iter()
+            .map(|item| item.0.into())
+            .eq(suffix.iter().copied()));
+        hive.clear();
+        assert!(hive.is_empty());
+        DROPS.with_borrow(|drops| assert_eq!(drops, &live));
+    }
+
+    // Both skipfield widths, with a panic inside a full word in either group.
+    for panic_at in [19, 130] {
+        check(|id| id as u8, panic_at);
+        check(|id| id, panic_at);
+    }
+}
+
+#[test]
 fn clear_panic_preserves_the_unvisited_suffix_across_blocks() {
     struct Tracked<'a> {
         id: usize,
