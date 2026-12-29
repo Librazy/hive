@@ -374,10 +374,14 @@ def main():
     parser.add_argument("--cases", help="comma-separated exact case names for native timings")
     parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC", "pool", "contention", "layout", "blocks"],
                         help="Phase 2 workloads, pool release, contention, group layout, reshape/splice or pinned #17 variants")
+    parser.add_argument("--work", action="store_true",
+                        help="collect lookup, filtering and drop counters with --study baseline")
     parser.add_argument("--inspect", action="store_true", help="keep binaries and objdump output")
     parser.add_argument("--counters", action="store_true", help="request optional Linux perf events")
     parser.add_argument("--callgrind", action="store_true", help="also profile under Linux")
     args = parser.parse_args()
+    if args.work and args.study != "baseline":
+        parser.error("--work requires --study baseline")
     contention = args.study == "contention"
     if contention and (args.cpu is not None or args.counters or args.callgrind):
         parser.error("contention uses wall time only and accepts --cpus instead of --cpu")
@@ -436,7 +440,7 @@ def main():
         data["study"] = args.study
     if pair:
         data["scanner"] = dict(pair=pair, patch=study.SCANNER)
-    if pair or args.study in ("pool", "layout", "blocks"):
+    if pair or args.work or args.study in ("pool", "layout", "blocks"):
         data["work"] = {}
     rows_key = "workloads" if contention else "allocations"
     data[rows_key] = {}

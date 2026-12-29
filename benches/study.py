@@ -71,7 +71,9 @@ pub mod study_work {
 
 
 def instrument_lookup_and_drops(edit, variant):
-    if variant != "pool":
+    if variant == "baseline":
+        instrument_baseline(edit)
+    elif variant != "pool":
         instrument_scanner(edit, variant)
     site = "pub(crate) unsafe fn contains_address(&self, element: *const u8) -> bool {"
     edit("src/group.rs", site, site + " crate::study_work::count(5);")
@@ -110,6 +112,35 @@ def block_work(name, row, counts):
     if name.startswith("splice_") and row["capacity_after"] + row["source_retained"] != row["capacity_before"]:
         raise ValueError(f"{name}: inconsistent splice capacity")
     return work
+
+
+BASELINE_COUNTERS = ("lookups", "single_erases", "range_erases", "whole_groups",
+                     "groups_retired", "group_checks", "drops")
+
+
+def instrument_baseline(edit):
+    # Count partial and whole-group erase paths separately. The last
+    # single-slot erase in a group also retires that group.
+    sites = [
+        "let group = self.find_group_for(byte_ptr)?;",
+        "unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16, order: EraseOrder) {",
+        "unsafe fn finish_range_erase(&mut self, group: NonNull<Group<T, A>>, index: u16, len: u16) {",
+        "self.drop_selected(group, &selected[..count]);",
+        "unsafe fn move_to_reserved_list(&mut self, group: NonNull<Group<T, A>>, order: EraseOrder) {",
+    ]
+    for counter, site in enumerate(sites):
+        edit("src/hive.rs", site, site + f" crate::study_work::count({counter});")
+
+    # Clear retires the active chain in one splice. Walk it only in the
+    # work probe, before the tail links to any previously reserved groups.
+    site = "unsafe { (*tail.as_ptr()).next = self.reserved_groups };"
+    edit("src/hive.rs", site, """let mut active = self.head;
+        while let Some(group) = active {
+            crate::study_work::count(4);
+            // SAFETY: The active chain is intact until the splice below.
+            active = unsafe { (*group.as_ptr()).next };
+        }
+        """ + site)
 
 
 def instrument_layout(edit):
@@ -181,7 +212,7 @@ def instrument_scanner(edit, variant):
 
 def count_work(directory, variant, profile, rows):
     instrument(directory, variant)
-    suite = "--" + variant if variant in ("pool", "layout", "blocks") else "--study"
+    suite = "--" + variant if variant in ("pool", "layout", "blocks", "baseline") else "--study"
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"))
     result = subprocess.run(["cargo", "run", "--quiet", "--locked", "--profile", profile,
                              "-p", "hive-benches", "--bin", "allocations", "--", suite],
@@ -194,17 +225,19 @@ def count_work(directory, variant, profile, rows):
     names = [row["case"] for row in measured]
     if names != list(rows):
         raise ValueError("instrumented workloads changed")
-    if variant in ("layout", "blocks"):
+    if variant in ("layout", "blocks", "baseline"):
         for row in measured:
             name = row.pop("case")
             if {k: int(v) for k, v in row.items()} != rows[name]:
                 raise ValueError(f"{name}: instrumented storage changed")
+    if variant in ("layout", "blocks"):
         validate = layout_work if variant == "layout" else block_work
         return {name: validate(name, rows[name], counts)
                 for name, counts in zip(names, records, strict=True)}
+    counters = BASELINE_COUNTERS if variant == "baseline" else COUNTERS
     work = {}
     for name, counts in zip(names, records, strict=True):
-        work[name] = dict(zip(COUNTERS, counts, strict=True))
+        work[name] = dict(zip(counters, counts, strict=True))
         expected = 0
         if variant == "pool":
             expected = 0 if "_plain_" in name else rows[name]["operations"]
@@ -214,7 +247,9 @@ def count_work(directory, variant, profile, rows):
             expected = rows[name]["operations"]
         if work[name]["drops"] != expected:
             raise ValueError(f"{name}: expected {expected} destructors, got {counts[-1]}")
-        if name.startswith("erase_"):
+        # The exact number of checks is specific to the scanner reference.
+        # Cross-revision comparisons must allow the lookup cost to change.
+        if variant != "baseline" and name.startswith("erase_"):
             access, order, groups, slots = name.split("_")[1:]
             groups = int(groups[1:])
             n = rows[name]["operations"]
@@ -306,6 +341,17 @@ def tables(data):
             lines.append(f"| {name} | {a['guard_bytes']} → {b['guard_bytes']} | "
                          f"{x['group_checks']/n:.3f} → {y['group_checks']/n:.3f} | "
                          f"{x['drops']} → {y['drops']} | {a['payload_frees']} → {b['payload_frees']} |")
+    elif data.get("study") == "baseline" and "work" in data:
+        lines += ["", "Lookup and erasure work per batch (base → candidate). Checks/unit divides address checks by units.", "",
+                  "| Case | Scratch allocs | Lookups | Singles | Ranges | Whole groups | Retired groups | Address checks | Drops | Checks/unit |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        for name in data["summary"]:
+            x, y = (side[name] for side in data["allocations"].values())
+            a, b = (side[name] for side in data["work"].values())
+            cells = [f"{a[k]} → {b[k]}" for k in BASELINE_COUNTERS]
+            n = x["operations"]
+            lines.append(f"| {name} | {x['scratch_allocs']} → {y['scratch_allocs']} | " + " | ".join(cells) +
+                         f" | {a['group_checks']/n:.3f} → {b['group_checks']/n:.3f} |")
     elif "work" in data:
         lines += ["", "Instrumented work per batch (base → candidate)", "",
                   "| Case | Occupied words | Mixed words | Jumps | Tail visits | Scalar visits | Address checks | Drops |",
