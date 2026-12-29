@@ -147,7 +147,7 @@ def snapshot(directory, sha, files, profile, suite=None, variant=None):
                     cargo=output("cargo", "-V", cwd=directory),
                     executables={name: dict(sha256=sha256(Path(path)), bytes=Path(path).stat().st_size)
                                  for name, path in binaries.items()})
-    probe = ["--" + suite] if bench in ("pools", "layout", "blocks") else ["--study"] if suite else []
+    probe = ["--" + suite] if suite == "baseline" or bench in ("pools", "layout", "blocks") else ["--study"] if suite else []
     raw = output(binaries["allocations"], *probe, cwd=directory, env=env)
     return binaries[bench], parse_allocations(raw), compiler, metadata
 
