@@ -273,9 +273,119 @@ class ComparisonTests(unittest.TestCase):
                     build.assert_not_called()
                 self.assertFalse((Path(tmp) / "run").exists())
 
+    def test_baseline_work_and_allocations(self):
+        # Exercise the real hooks on a shallow checkout. Timing binaries
+        # must survive rebuilding the instrumented allocation probe.
+        with tempfile.TemporaryDirectory(dir=snapshot_parent()) as tmp:
+            root = Path(tmp)
+            binary, rows, _, metadata = snapshot(root, "HEAD", harness(), "dev", "baseline")
+            work = study.count_work(root, "baseline", "dev", rows)
+            self.assertEqual(sha256(Path(binary)), metadata["executables"]["study"]["sha256"])
+        self.assertEqual(len(rows), 427)
+        # Setup holes leave at least one live value per group. Clear
+        # retires the partial tail too, even if a cycle reuses it later.
+        for name, row in rows.items():
+            if name.startswith(("clear_", "cycle_")):
+                slots = row["slots_per_group"]
+                self.assertEqual(work[name]["groups_retired"], (row["items"] + slots - 1) // slots, name)
+            elif name.startswith(("each_", "skip_")):
+                self.assertEqual(work[name]["groups_retired"], 0, name)
+        # The formulas describe today's implementation. Comparisons against
+        # future branches must accept different counts.
+        for groups in (64, 128, 256, 512, 1024, 2048, 4096, 8192):
+            half = groups // 2
+            for order, checks, retired, removed in [
+                ("firstforward", 2 * groups - 1, 0, groups),
+                ("firstreverse", groups * (groups + 1) // 2 + groups - 1, 0, groups),
+                ("alternate", 2 * groups + half * (half + 1) // 2, half, 2 * groups),
+                ("batches", 4 * groups + half, groups, 4 * groups),
+            ]:
+                name = f"erase_raw_{order}_u32_g{groups}_k4"
+                self.assertEqual(work[name]["group_checks"], checks, name)
+                self.assertEqual(work[name]["groups_retired"], retired, name)
+                self.assertEqual(work[name]["lookups"], removed, name)
+                self.assertEqual(rows[name]["operations"], removed, name)
+                self.assertEqual(rows[name]["live_after"], 4 * groups - removed, name)
+            if groups <= 512:
+                for order in ("forward", "firstforward", "firstreverse", "alternate", "batches", "random"):
+                    suffix = f"g{groups}_k4"
+                    ref = work[f"erase_raw_{order}_u32_{suffix}"]
+                    for api, width in (("raw", "u8"), ("raw", "u16"), ("handle", "u16"), ("pinned", "u16")):
+                        name = f"erase_{api}_{order}_{width}_{suffix}"
+                        self.assertEqual(work[name], ref, name)
+                        self.assertEqual(rows[name]["scratch_bytes"], 0, name)
+        for width in ("u8", "u16", "u32"):
+            name = f"erase_raw_random_{width}_k255_n200000"
+            self.assertEqual(work[name], work["erase_raw_random_u32_k255_n200000"])
+            self.assertEqual(work[name]["groups_retired"], 785)
+            natural = f"erase_raw_random_{width}_natural_n200000"
+            self.assertEqual(rows[natural]["slots_per_group"], 0)
+            self.assertEqual(work[natural]["single_erases"], 200000)
+            if width != "u32":
+                self.assertGreaterEqual(work[natural]["groups_retired"], 785)
+
+        for op in ("retain", "mutate", "unique"):
+            for n in (1024, 8192, 65536, 1000000):
+                name = f"filter_{op}_all_u32_n{n}"
+                row = rows[name]
+                self.assertEqual(row["live_after"], int(op == "unique"))
+                self.assertEqual(row["operations"], n)
+                self.assertEqual(row["scratch_allocs"], row["scratch_frees"])
+                # The Rust target can have a different pointer width from Python.
+                self.assertGreaterEqual(row["scratch_peak"], n - row["live_after"])
+                self.assertGreaterEqual(row["scratch_bytes"], row["scratch_peak"])
+                self.assertEqual(work[name]["whole_groups"], (n + 255) // 256 - row["live_after"])
+            for pattern, live, erased, singles, ranges, whole in [
+                ("keep", 8192, 0, 0, 0, 0),
+                ("whole", 8192, 4096, 0, 0, 16),
+                ("fragmented", 6144, 3072, 1024, 1024, 0),
+                ("sparse", 8192, 512, 512, 0, 0),
+                ("cluster", 8192, 512, 0, 32, 0),
+                ("dense", 8192, 7680, 0, 512, 0),
+            ]:
+                name = f"filter_{op}_{pattern}_u32_n8192"
+                row, w = rows[name], work[name]
+                self.assertEqual((row["operations"], row["live_after"]), (live, live - erased), name)
+                self.assertEqual((w["single_erases"], w["range_erases"], w["whole_groups"]),
+                                 (singles, ranges, whole), name)
+                self.assertEqual(row["scratch_allocs"] > 0, bool(erased), name)
+                self.assertEqual(row["hive_allocs"], 0, name)
+        lines = study.tables(dict(study="baseline", allocations=dict(base=rows, candidate=rows),
+                                  work=dict(base=work, candidate=work), summary={"filter_retain_keep_u32_n8192": {}}))
+        self.assertIn("Checks/unit", "\n".join(lines))
+        self.assertIn("0.000 → 0.000", lines[-1])
+
+    def test_work_requires_cross_revision_baseline(self):
+        for flags in ([], ["--study", "AA"], ["--study", "pool"], ["--study", "blocks"]):
+            with (
+                self.subTest(flags=flags),
+                patch("sys.argv", ["compare", "a", "b", "--out", "unused", "--work", *flags]),
+                patch("sys.stderr", new_callable=io.StringIO) as err,
+                patch("compare.snapshot") as build,
+            ):
+                with self.assertRaises(SystemExit):
+                    main()
+                self.assertIn("--work requires --study baseline", err.getvalue())
+                build.assert_not_called()
+
+    def test_baseline_allows_lookup_improvements_and_checks_storage(self):
+        name = "erase_raw_reverse_g64_k4"
+        rows = {name: {"operations": 256}}
+        for units in (256, 257):
+            result = subprocess.CompletedProcess([], 0, f"case,operations\n{name},{units}\n",
+                                                 "hive-work [256,256,0,0,64,256,0]\n")
+            with patch("study.instrument"), patch("study.subprocess.run", return_value=result):
+                if units == 256:
+                    work = study.count_work(Path("."), "baseline", "release", rows)
+                    self.assertEqual(work[name]["group_checks"], 256)
+                else:
+                    with self.assertRaisesRegex(ValueError, "instrumented storage changed"):
+                        study.count_work(Path("."), "baseline", "release", rows)
+
     def test_study_layouts_erase_sweeps_and_scratch(self):
         cases = parse_allocations(output("cargo", "run", "--quiet", "--locked", "-p", "hive-benches",
                                          "--bin", "allocations", "--", "--study"))
+        self.assertEqual(len(cases), 255)
         for name, row in cases.items():
             self.assertGreater(row["operations"], 0, name)
             self.assertEqual(row["scratch_allocs"], row["scratch_frees"], name)
