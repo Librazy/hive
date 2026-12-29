@@ -1,6 +1,6 @@
 mod measure;
 
-use hive_benches::study::{cases, Study, Window};
+use hive_benches::study::{baseline_cases, Study, Window};
 
 impl measure::Case for Study {
     fn name(&self) -> &str {
@@ -15,5 +15,5 @@ impl measure::Case for Study {
 }
 
 fn main() {
-    measure::run(cases());
+    measure::run(baseline_cases());
 }

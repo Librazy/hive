@@ -3,7 +3,7 @@
 #![cfg_attr(hive_allocator_gate, allow(unused_features), feature(allocator_api))]
 
 use hive::allocator::{AllocError, Allocator, Global};
-use hive_benches::study::{cases, Window};
+use hive_benches::study::{baseline_cases, cases, Window};
 use hive_benches::{Case, Storage, CASES, SEED};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -276,8 +276,13 @@ fn main() {
         return;
     }
     println!("{header}");
-    if mode.as_deref() == Some("--study") {
-        for case in cases() {
+    if let Some(mode @ ("--study" | "--baseline")) = mode.as_deref() {
+        let inventory = if mode == "--baseline" {
+            baseline_cases()
+        } else {
+            cases()
+        };
+        for case in inventory {
             let mut probe = Probe::default();
             METER.set(Some(Meter::default()));
             let (live, slots) = case.run_in(Forward, &mut probe);

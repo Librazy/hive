@@ -40,7 +40,15 @@ enum Order {
     FirstForward,
     FirstReverse,
     Alternate,
+    Batches,
     Random,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Width {
+    Usize,
+    U8,
+    U16,
+    U32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Access {
@@ -64,7 +72,7 @@ enum Removal {
 #[derive(Clone, Copy)]
 enum Task {
     Scan(Op, Kind, Layout, usize),
-    Erase(Order, Access),
+    Erase(Order, Access, Width),
     Filter(Filter, Removal),
 }
 
@@ -147,21 +155,8 @@ pub fn cases() -> Vec<Study> {
                 Order::Alternate,
                 Order::Random,
             ] {
-                let removed = match order {
-                    Order::Alternate => items / 2,
-                    Order::FirstForward | Order::FirstReverse => groups,
-                    _ => items,
-                };
                 for access in [Access::Raw, Access::Handle, Access::Pinned] {
-                    cases.push(Study {
-                        name: format!("erase_{access:?}_{order:?}_g{groups}_k{slots}")
-                            .to_lowercase(),
-                        slots,
-                        items,
-                        operations: removed,
-                        removed,
-                        task: Task::Erase(order, access),
-                    });
+                    cases.push(erase_case(Width::Usize, access, order, items, slots));
                 }
             }
         }
@@ -181,6 +176,82 @@ pub fn cases() -> Vec<Study> {
         }
     }
     cases
+}
+
+/// The historical scanner comparisons keep their original inventory. Only
+/// the cross-revision baseline includes the additional #39 cases.
+pub fn baseline_cases() -> Vec<Study> {
+    let mut cases = cases();
+    for groups in [64, 128, 256, 512] {
+        for width in [Width::U8, Width::U16, Width::U32] {
+            for order in [
+                Order::Forward,
+                Order::FirstForward,
+                Order::FirstReverse,
+                Order::Alternate,
+                Order::Batches,
+                Order::Random,
+            ] {
+                for access in [Access::Raw, Access::Handle, Access::Pinned] {
+                    // Compare the three APIs on u16, and isolate the effect
+                    // of element width with the same raw erasure order.
+                    if access != Access::Raw && width != Width::U16 {
+                        continue;
+                    }
+                    cases.push(erase_case(width, access, order, groups * 4, 4));
+                }
+            }
+        }
+    }
+    // Repeat the long sequential sweep from #39 without multiplying
+    // every access/width combination by another four sizes.
+    for groups in [1024, 2048, 4096, 8192] {
+        for order in [
+            Order::FirstForward,
+            Order::FirstReverse,
+            Order::Alternate,
+            Order::Batches,
+        ] {
+            cases.push(erase_case(Width::U32, Access::Raw, order, groups * 4, 4));
+        }
+    }
+    // Reproduce the compact-index cap under default growth. Match the
+    // group geometry separately to distinguish layout from search cost.
+    for width in [Width::U8, Width::U16, Width::U32] {
+        for slots in [0, 255] {
+            cases.push(erase_case(
+                width,
+                Access::Raw,
+                Order::Random,
+                200_000,
+                slots,
+            ));
+        }
+    }
+    cases
+}
+
+fn erase_case(width: Width, access: Access, order: Order, items: usize, slots: usize) -> Study {
+    let groups = if slots == 0 { 0 } else { items.div_ceil(slots) };
+    let removed = match order {
+        Order::Alternate => items / 2,
+        Order::FirstForward | Order::FirstReverse => groups,
+        _ => items,
+    };
+    let suffix = match width {
+        Width::Usize => format!("g{groups}_k{slots}"),
+        _ if slots == 0 => format!("{width:?}_natural_n{items}"),
+        _ if !items.is_multiple_of(slots) => format!("{width:?}_k{slots}_n{items}"),
+        _ => format!("{width:?}_g{groups}_k{slots}"),
+    };
+    Study {
+        name: format!("erase_{access:?}_{order:?}_{suffix}").to_lowercase(),
+        slots,
+        items,
+        operations: removed,
+        removed,
+        task: Task::Erase(order, access, width),
+    }
 }
 
 pub(crate) fn shuffle<T>(indices: &mut [T], seed: &mut u64) {
@@ -253,61 +324,92 @@ impl Study {
                     .map(|i| i + delta)));
                 (h.len(), h.capacity())
             }
-            Task::Erase(order, access) => {
-                let mut ids: Vec<_> = (0..self.items).collect();
-                match order {
-                    Order::Forward => (),
-                    Order::Reverse => ids.reverse(),
-                    Order::FirstForward | Order::FirstReverse => {
-                        ids.retain(|i| i % self.slots == 0);
-                        if order == Order::FirstReverse {
-                            ids.reverse();
-                        }
-                    }
-                    Order::Alternate => ids.retain(|i| i / self.slots % 2 == 1),
-                    Order::Random => shuffle(&mut ids, &mut { SEED }),
+            Task::Erase(order, access, width) => match width {
+                Width::Usize => self.erase(alloc, window, order, access, |i| i),
+                Width::U8 => self.erase(alloc, window, order, access, |i| i as u8),
+                Width::U16 => self.erase(alloc, window, order, access, |i| i as u16),
+                Width::U32 => self.erase(alloc, window, order, access, |i| i as u32),
+            },
+        }
+    }
+
+    fn erase<T: Copy + Eq + Unpin, A: Storage>(
+        &self,
+        alloc: A,
+        window: &mut impl Window,
+        order: Order,
+        access: Access,
+        make: impl Fn(usize) -> T,
+    ) -> (usize, usize) {
+        let slots = self.slots as u16;
+        let limits = BlockCapacityLimits::new(slots, slots);
+        let mut ids: Vec<_> = (0..self.items).collect();
+        match order {
+            Order::Forward => (),
+            Order::Reverse => ids.reverse(),
+            Order::FirstForward | Order::FirstReverse => {
+                ids.retain(|i| i % self.slots == 0);
+                if order == Order::FirstReverse {
+                    ids.reverse();
                 }
-                match access {
-                    Access::Raw => {
-                        let mut h = Hive::try_new_in(alloc, limits).unwrap();
-                        let ptrs = (0..self.items).map(|i| h.insert_raw(i)).collect();
-                        erase_ordered(ptrs, ids, window, |ptr| {
-                            // SAFETY: The permutation consumes each fresh slot at most once.
-                            unsafe { h.erase_raw(ptr) };
-                        });
-                        self.verify_erase(&h, order)
-                    }
-                    Access::Handle => {
-                        let mut h = Hive::try_new_in(alloc, limits).unwrap();
-                        let mut view = h.stable_access();
-                        let handles = (0..self.items).map(|i| view.insert(i)).collect();
-                        erase_ordered(handles, ids, window, |handle| view.erase(handle).unwrap());
-                        self.verify_erase(&h, order)
-                    }
-                    Access::Pinned => {
-                        let mut h = PinnedHive::try_new(limits).unwrap();
-                        let mut view = h.pinned_access();
-                        let mut handles = Vec::with_capacity(self.items);
-                        A::global_hive(|| handles.extend((0..self.items).map(|i| view.insert(i))));
-                        erase_ordered(handles, ids, window, |handle| {
-                            A::global_hive(|| view.erase(handle).unwrap())
-                        });
-                        self.verify_erase(&h.into_hive(), order)
-                    }
+            }
+            Order::Alternate => ids.retain(|i| i / self.slots % 2 == 1),
+            Order::Batches => {
+                for pair in ids.chunks_mut(2 * self.slots) {
+                    pair.reverse();
                 }
+            }
+            Order::Random => shuffle(&mut ids, &mut { SEED }),
+        }
+        assert_eq!(ids.len(), self.operations);
+        match access {
+            Access::Raw => {
+                let mut h = if slots == 0 {
+                    Hive::new_in(alloc)
+                } else {
+                    Hive::try_new_in(alloc, limits).unwrap()
+                };
+                let ptrs = (0..self.items).map(|i| h.insert_raw(make(i))).collect();
+                erase_ordered(ptrs, ids, window, |ptr| {
+                    // SAFETY: The permutation consumes each fresh slot at most once.
+                    unsafe { h.erase_raw(ptr) };
+                });
+                self.verify_erase(&h, order, make)
+            }
+            Access::Handle => {
+                let mut h = Hive::try_new_in(alloc, limits).unwrap();
+                let mut view = h.stable_access();
+                let handles = (0..self.items).map(|i| view.insert(make(i))).collect();
+                erase_ordered(handles, ids, window, |handle| view.erase(handle).unwrap());
+                self.verify_erase(&h, order, make)
+            }
+            Access::Pinned => {
+                let mut h = PinnedHive::try_new(limits).unwrap();
+                let mut view = h.pinned_access();
+                let mut handles = Vec::with_capacity(self.items);
+                A::global_hive(|| handles.extend((0..self.items).map(|i| view.insert(make(i)))));
+                erase_ordered(handles, ids, window, |handle| {
+                    A::global_hive(|| view.erase(handle).unwrap())
+                });
+                self.verify_erase(&h.into_hive(), order, make)
             }
         }
     }
 
-    fn verify_erase<A: Storage>(&self, h: &Hive<usize, A>, order: Order) -> (usize, usize) {
-        assert!(h
-            .iter()
-            .copied()
-            .eq((0..self.items).filter(|i| match order {
+    fn verify_erase<T: Copy + Eq, A: Storage>(
+        &self,
+        h: &Hive<T, A>,
+        order: Order,
+        make: impl Fn(usize) -> T,
+    ) -> (usize, usize) {
+        assert_eq!(h.len(), self.items - self.removed);
+        assert!(h.iter().copied().eq((0..self.items)
+            .filter(|i| match order {
                 Order::Alternate => i / self.slots % 2 == 0,
                 Order::FirstForward | Order::FirstReverse => i % self.slots != 0,
                 _ => false,
-            })));
+            })
+            .map(&make)));
         (h.len(), h.capacity())
     }
 
