@@ -84,6 +84,7 @@ jobs:
       run: |
         cargo test --locked -p hive-benches
         cargo test --locked -p hive-benches --bench operations
+        cargo test --locked -p hive-benches --bench study
         cargo test --locked -p hive-benches --bench pools
         cargo test --locked -p hive-benches --bench layout
         cargo test --locked -p hive-benches --bench blocks
