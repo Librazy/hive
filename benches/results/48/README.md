@@ -140,6 +140,9 @@ longer runs on a quiet machine.
 
 ## Reproduction
 
+Use a checkout of [7d3d2b2](https://github.com/Librazy/hive/commit/7d3d2b2f5d258a2d0522481f2f33fb533e89f70c)
+for the measured harness. The runner takes benchmark sources from that checkout.
+
 Follow the [paired runner protocol](../../README.md) from the repository
 root. Use fresh output directories and adjust CPU IDs as needed. Both
 runs used an Intel Core i9-12900KF, x86-64 default ISA, default benchmark
