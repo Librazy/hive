@@ -67,13 +67,17 @@ enum Removal {
     Sparse,
     Dense,
     Cluster,
+    Keep,
+    All,
+    Whole,
+    Fragmented,
 }
 
 #[derive(Clone, Copy)]
 enum Task {
     Scan(Op, Kind, Layout, usize),
     Erase(Order, Access, Width),
-    Filter(Filter, Removal),
+    Filter(Filter, Removal, Width),
 }
 
 pub struct Study {
@@ -163,23 +167,14 @@ pub fn cases() -> Vec<Study> {
     }
     for filter in [Filter::Retain, Filter::Mutate, Filter::Unique] {
         for removal in [Removal::Sparse, Removal::Dense, Removal::Cluster] {
-            let items = 8192;
-            let removed = (0..items).filter(|&i| reject(i, removal)).count();
-            cases.push(Study {
-                name: format!("filter_{filter:?}_{removal:?}").to_lowercase(),
-                task: Task::Filter(filter, removal),
-                items,
-                slots: 256,
-                operations: items,
-                removed,
-            });
+            cases.push(filter_case(filter, removal, 8192, Width::Usize));
         }
     }
     cases
 }
 
 /// The historical scanner comparisons keep their original inventory. Only
-/// the cross-revision baseline includes the additional #39 cases.
+/// the cross-revision baseline includes the additional #39 and #46 cases.
 pub fn baseline_cases() -> Vec<Study> {
     let mut cases = cases();
     for groups in [64, 128, 256, 512] {
@@ -228,6 +223,22 @@ pub fn baseline_cases() -> Vec<Study> {
             ));
         }
     }
+    for op in [Filter::Retain, Filter::Mutate, Filter::Unique] {
+        for removal in [
+            Removal::Keep,
+            Removal::All,
+            Removal::Whole,
+            Removal::Fragmented,
+            Removal::Sparse,
+            Removal::Dense,
+            Removal::Cluster,
+        ] {
+            cases.push(filter_case(op, removal, 8192, Width::U32));
+        }
+        for items in [1024, 65_536, 1_000_000] {
+            cases.push(filter_case(op, Removal::All, items, Width::U32));
+        }
+    }
     cases
 }
 
@@ -254,6 +265,34 @@ fn erase_case(width: Width, access: Access, order: Order, items: usize, slots: u
     }
 }
 
+fn filter_case(op: Filter, removal: Removal, items: usize, width: Width) -> Study {
+    let operations = if removal == Removal::Fragmented {
+        items * 3 / 4
+    } else {
+        items
+    };
+    let removed = match removal {
+        Removal::Keep => 0,
+        Removal::All => items - usize::from(op == Filter::Unique),
+        Removal::Sparse | Removal::Cluster => items / 16,
+        Removal::Dense => items * 15 / 16,
+        Removal::Whole | Removal::Fragmented => operations / 2,
+    };
+    let suffix = if width == Width::U32 {
+        format!("_u32_n{items}")
+    } else {
+        String::new()
+    };
+    Study {
+        name: format!("filter_{op:?}_{removal:?}{suffix}").to_lowercase(),
+        task: Task::Filter(op, removal, width),
+        items,
+        slots: 256,
+        operations,
+        removed,
+    }
+}
+
 pub(crate) fn shuffle<T>(indices: &mut [T], seed: &mut u64) {
     for i in (1..indices.len()).rev() {
         *seed ^= *seed << 13;
@@ -267,11 +306,22 @@ fn skip(n: usize) -> usize {
     n * 3 / 4 + 17
 }
 
-fn reject(i: usize, removal: Removal) -> bool {
-    match removal {
-        Removal::Sparse => i % 16 == 15,
-        Removal::Dense => i % 16 != 0,
-        Removal::Cluster => i % 256 >= 240,
+impl Removal {
+    fn is_live(self, i: usize) -> bool {
+        self != Self::Fragmented || i % 4 != 1
+    }
+
+    fn reject(self, i: usize, op: Filter) -> bool {
+        match self {
+            Self::Sparse => i % 16 == 15,
+            Self::Dense => i % 16 != 0,
+            Self::Cluster => i % 256 >= 240,
+            Self::Keep => false,
+            // One constant-key run always keeps its first element.
+            Self::All => op != Filter::Unique || i != 0,
+            Self::Whole => i / 256 % 2 == 1,
+            Self::Fragmented => i % 8 >= 4,
+        }
     }
 }
 
@@ -295,35 +345,11 @@ impl Study {
                     Kind::Boxed => scan::<Owned<A>, _>(self, op, mask, limits, alloc, window),
                 }
             }
-            Task::Filter(op, removal) => {
-                let mut h = Hive::try_new_in(alloc, limits).unwrap();
-                // Encode duplicate runs as equal keys. Retain uses the same positions.
-                let mut key = 0;
-                for i in 0..self.items {
-                    if !reject(i, removal) {
-                        key = i;
-                    }
-                    h.insert(if op == Filter::Unique { key } else { i });
-                }
-                let mut removed = 0;
-                window.measure(|| match op {
-                    Filter::Retain => h.retain(|&i| !reject(i, removal)),
-                    Filter::Mutate => h.retain_mut(|i| {
-                        let keep = !reject(*i, removal);
-                        *i += 1;
-                        keep
-                    }),
-                    Filter::Unique => removed = h.unique_by(|x, y| x == y),
-                });
-                if op == Filter::Unique {
-                    assert_eq!(removed, self.removed);
-                }
-                let delta = usize::from(op == Filter::Mutate);
-                assert!(h.iter().copied().eq((0..self.items)
-                    .filter(|&i| !reject(i, removal))
-                    .map(|i| i + delta)));
-                (h.len(), h.capacity())
-            }
+            Task::Filter(op, removal, width) => match width {
+                Width::Usize => self.filter(alloc, window, op, removal, |i| i, |v| v),
+                Width::U32 => self.filter(alloc, window, op, removal, |i| i as u32, |v| v as usize),
+                _ => unreachable!(),
+            },
             Task::Erase(order, access, width) => match width {
                 Width::Usize => self.erase(alloc, window, order, access, |i| i),
                 Width::U8 => self.erase(alloc, window, order, access, |i| i as u8),
@@ -331,6 +357,57 @@ impl Study {
                 Width::U32 => self.erase(alloc, window, order, access, |i| i as u32),
             },
         }
+    }
+
+    fn filter<T: Copy + Eq, A: Storage>(
+        &self,
+        alloc: A,
+        window: &mut impl Window,
+        op: Filter,
+        removal: Removal,
+        make: impl Fn(usize) -> T,
+        index: impl Fn(T) -> usize,
+    ) -> (usize, usize) {
+        let slots = self.slots as u16;
+        let mut h = Hive::try_new_in(alloc, BlockCapacityLimits::new(slots, slots)).unwrap();
+        // Only kept positions start a new run. Setup holes must never
+        // supply the key of a run that survives the setup pass.
+        let mut key = 0;
+        for i in 0..self.items {
+            if removal.is_live(i) && !removal.reject(i, op) {
+                key = i;
+            }
+            h.insert(make(if op == Filter::Unique { key } else { i }));
+        }
+        if removal == Removal::Fragmented {
+            let mut positions = 0..self.items;
+            h.retain(|_| removal.is_live(positions.next().unwrap()));
+        }
+        assert_eq!(h.len(), self.operations);
+        let mut removed = 0;
+        window.measure(|| {
+            let h = black_box(&mut h);
+            match op {
+                Filter::Retain if removal == Removal::All => h.retain(|_| false),
+                Filter::Retain if removal == Removal::Keep => h.retain(|_| true),
+                Filter::Retain => h.retain(|&v| !removal.reject(index(v), op)),
+                Filter::Mutate => h.retain_mut(|v| {
+                    let i = index(*v);
+                    *v = make(i + 1);
+                    !removal.reject(i, op)
+                }),
+                Filter::Unique => removed = h.unique_by(|x, y| x == y),
+            }
+        });
+        if op == Filter::Unique {
+            assert_eq!(removed, self.removed);
+        }
+        let delta = usize::from(op == Filter::Mutate);
+        assert_eq!(h.len(), self.operations - self.removed);
+        assert!(h.iter().copied().eq((0..self.items)
+            .filter(|&i| removal.is_live(i) && !removal.reject(i, op))
+            .map(|i| make(i + delta))));
+        (h.len(), h.capacity())
     }
 
     fn erase<T: Copy + Eq + Unpin, A: Storage>(
