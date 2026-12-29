@@ -42,20 +42,59 @@ The patch uses `git diff -U1` because a block-size constant appeared next to
 an import after #17 branched. The reduced context leaves the patch's changed
 lines intact. No old benchmark sources or test changes are applied.
 
-For subsequent optimizations, compare the immediate unmodified base and the
-candidate as ordinary Git revisions. Use `--study baseline` to keep the study
-cases without patching either tree or injecting counters tied to the old code.
+For subsequent optimizations, compare the immediate unmodified base and
+candidate as ordinary Git revisions. `--study baseline` includes the original
+255 cases plus 142 additional erasure and 30 additional filtering cases.
+The pinned scanner comparisons above still select only the original 255.
 
 ```sh
-cargo run --quiet --locked -p hive-benches --bin allocations -- --study
-python3 -B benches/compare.py origin/main HEAD --study baseline --quick --rounds 2 \
-  --cases erase_raw_reverse_g512_k4,filter_retain_dense --out target/local-check
+cargo run --quiet --locked -p hive-benches --bin allocations -- --baseline
+python3 -B benches/compare.py origin/main HEAD --study baseline --work --quick --rounds 2 \
+  --cases erase_raw_firstreverse_u32_g1024_k4,erase_handle_alternate_u16_g512_k4,erase_pinned_random_u16_g512_k4,filter_retain_all_u32_n1000000,filter_mutate_fragmented_u32_n8192,filter_unique_whole_u32_n8192 \
+  --out target/local-check
 ```
 
-The first command prints the available case names and allocation records.
-Omit `--cases` to time all 255 cases. The full matrix can take a long time.
-Use `--quick` for screening and remove it for confirmation. All cases are
-checked by the allocation pass even when timing a subset.
+The first command lists the 427 cases and allocation records. Use
+`--study` in place of `--baseline` on the **allocation probe** for the
+pinned inventory. The comparison runner checks all allocation rows for
+its chosen suite even when `--cases` selects a subset for timing and
+profiling. Omit `--cases` to time the full suite. Use `--quick` for
+screening and remove it for confirmation.
+
+### Optional cross-revision counters
+
+Add `--work` to `--study baseline` to rebuild just the allocation probe
+and its dependencies with counters in each temporary snapshot. These
+hooks are independent of #17. Counters reset after setup. The runner
+checks every allocation row against the uninstrumented probe and verifies
+the native executable's digest before timing or profiling it.
+
+In `comparison.json`, `work` reports totals for the measured batch.
+
+| Field | What counts |
+| --- | --- |
+| `lookups` | Calls from `find_occupied_slot` to group search |
+| `group_checks` | All `contains_address` calls, including tests for the end of a selected group |
+| `single_erases` | Single-slot erasures, including the last slot in a group |
+| `range_erases` | Contiguous runs erased from partially selected groups |
+| `whole_groups` | Batches that select every remaining live value in one group |
+| `groups_retired` | Groups moved to reserve by erasure or `clear`, even if a cycle reuses them |
+| `drops` | Calls to the benchmark payload destructors |
+
+Only the work probe walks the active chain to count groups retired by
+`clear`. Timing and profiling use the original splice. Retired groups
+overlap the erasure counts. For an erase-all permutation,
+their count gives the original number of active groups. The Markdown table
+also reports address checks per unit, where the unit is one erasure or
+one live filtering input. Compare scratch requests, peak storage and
+simulated instructions alongside those counts.
+
+The hooks match specific implementation sites in [study.py](study.py).
+If the optimization replaces a search or batching path, check both
+revisions and adapt the hooks to cover the new path before comparing
+work. Count directory probes separately if a new lookup skips address
+checks. Missing or ambiguous sites fail the run. Omit `--work` to
+compare time, storage and profiles without source hooks.
 
 ## Measurement boundaries
 
@@ -129,3 +168,48 @@ victims for `unique_by`. The mutable predicate increments every visited value.
 Normalize by input length, including the first value in the unique run.
 `scratch_bytes` includes each growth request in full. `scratch_peak` measures
 maximum live scratch. The report also gives Hive storage and capacity.
+
+### Additional erasure cases for #39
+
+`erase_raw_firstreverse_u32_g1024_k4` removes the first slot in each of
+1,024 groups of four, starting at the tail. Use `firstforward` as its
+control. `alternate` empties every odd group. `batches` visits pairs of
+groups in ascending order, reversing the eight slots within each pair.
+This empties the second group first and immediately revisits its predecessor.
+
+* For 64, 128, 256 and 512 groups, compare all four orders plus `forward`
+  and `random` on raw `u8`, `u16` and `u32`. The same six orders on
+  `u16` also cover `handle` and `pinned`. The access paths share one
+  permutation of **slot indices**, even when the element values wrap.
+* For 1,024 through 8,192 groups, doubling each time, use raw `u32`
+  with `firstforward`, `firstreverse`, `alternate` and `batches`. Compare
+  total group checks and batch time at each size.
+* Pair `erase_raw_random_u16_natural_n200000` with
+  `erase_raw_random_u16_k255_n200000`. Repeat with `u8` and `u32`.
+  The natural case grows by insertion under default limits
+  (`slots_per_group = 0`). The control fixes every group's capacity at
+  255 slots, including a partially filled last group. This separates
+  the impact of the compact-index capacity cap from the cost of changing
+  element width at equal group counts.
+
+### Additional filtering cases for #46
+
+The `u32` cases use 256-slot groups. Compare `retain`, `mutate` and
+`unique` over 8,192 inserted values using the original sparse, dense and
+clustered masks and these four boundary cases.
+
+| Pattern | Input and expected result |
+| --- | --- |
+| `keep` | Keep every value. All keys are distinct for `unique_by`. |
+| `all` | Reject every value. For `unique_by`, one constant-key run keeps the first value. |
+| `whole` | Remove all values in odd groups, keeping every even group. |
+| `fragmented` | Before timing, erase positions congruent to 1 modulo 4. Of 6,144 live inputs, remove the 3,072 at positions 4, 6 and 7 in each eight-slot span. |
+
+The `all` sweep covers 1,024, 8,192, 65,536 and 1,000,000 values.
+For example, `filter_retain_all_u32_n1000000` measures the constant-false
+predicate from #46. For filters, `items` is the original insertion count,
+`operations` counts live inputs at the measurement boundary and
+`operations - live_after` counts measured removals. Check scratch allocation
+calls as well as bytes. The first allocation and each subsequent growth
+request count separately. Confirm that low-removal and keep-all cases
+remain inexpensive when evaluating the implementation.
