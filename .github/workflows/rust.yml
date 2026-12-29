@@ -112,61 +112,42 @@ jobs:
     - name: Run tests
       run: cargo test --verbose ${{ matrix.features }}
 
+  no-std:
+    name: Check no_std on bare metal
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - run: rustup target add thumbv7em-none-eabi
+    - run: cargo check --locked --lib --no-default-features --target thumbv7em-none-eabi
+
   miri:
-    name: Miri (${{ matrix.os }}, ${{ matrix.arch }})
+    name: Miri (${{ matrix.target }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [linux, windows, macos]
-        arch: [amd64, i686, aarch64]
-        exclude:
-          # Miri cannot initialize std for the legacy i686 macOS target.
-          - os: macos
-            arch: i686
-        include:
-          - os: linux
-            arch: amd64
-            runner: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - os: linux
-            arch: i686
-            runner: ubuntu-latest
-            target: i686-unknown-linux-gnu
-          - os: linux
-            arch: aarch64
-            runner: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-          - os: windows
-            arch: amd64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: windows
-            arch: i686
-            runner: windows-latest
-            target: i686-pc-windows-msvc
-          - os: windows
-            arch: aarch64
-            runner: windows-latest
-            target: aarch64-pc-windows-msvc
-          - os: macos
-            arch: amd64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - os: macos
-            arch: aarch64
-            runner: macos-15-intel
-            target: aarch64-apple-darwin
-    runs-on: ${{ matrix.runner }}
+        target:
+          - x86_64-unknown-linux-gnu
+          # Both 32-bit, with 4-byte and 8-byte u64 alignment respectively.
+          - i686-unknown-linux-gnu
+          - armv7-unknown-linux-gnueabihf
+          # Big-endian coverage for skipfield word scans.
+          - s390x-unknown-linux-gnu
     steps:
     - uses: actions/checkout@v4
     - name: Run Miri
       run: cargo miri test --target ${{ matrix.target }} --verbose
     - name: Miri allocator and panic regressions with optional features
       run: cargo miri test --target ${{ matrix.target }} --features allocator_api,pin-init --lib --test drop_safety --verbose
+    - name: Check no_std allocation and traversal with multiple seeds
+      if: matrix.target == 'x86_64-unknown-linux-gnu'
+      env:
+        MIRIFLAGS: -Zmiri-many-seeds=0..3
+      run: cargo miri test --target ${{ matrix.target }} --no-default-features --lib --test group_layout --test scan_regressions
     - name: Check stable and pinned access under Tree Borrows
       if: matrix.target == 'x86_64-unknown-linux-gnu'
       env:
         MIRIFLAGS: -Zmiri-tree-borrows
       run: |
-        cargo miri test --target ${{ matrix.target }} --features allocator_api,pin-init --test address_lookup --test stable_access --test pinned
+        cargo miri test --target ${{ matrix.target }} --features allocator_api,pin-init --test group_layout --test address_lookup --test stable_access --test pinned
         cargo miri test --target ${{ matrix.target }} --features allocator_api,pin-init --test integration -- pinned_hive retain_mut
