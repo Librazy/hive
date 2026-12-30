@@ -279,6 +279,8 @@ class ComparisonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=snapshot_parent()) as tmp:
             root = Path(tmp)
             binary, rows, _, metadata = snapshot(root, "HEAD", harness(), "dev", "baseline")
+            # HEAD can still be the pre-#39 base when testing an uncommitted harness.
+            legacy = "enum EraseOrder {" in (root / "src/hive.rs").read_text(encoding="utf-8")
             work = study.count_work(root, "baseline", "dev", rows)
             self.assertEqual(sha256(Path(binary)), metadata["executables"]["study"]["sha256"])
         self.assertEqual(len(rows), 427)
@@ -290,23 +292,35 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(work[name]["groups_retired"], (row["items"] + slots - 1) // slots, name)
             elif name.startswith(("each_", "skip_")):
                 self.assertEqual(work[name]["groups_retired"], 0, name)
-        # The formulas describe today's implementation. Comparisons against
-        # future branches must accept different counts.
+        # Keep exact implementation checks here, outside the comparison runner.
         for groups in (64, 128, 256, 512, 1024, 2048, 4096, 8192):
             half = groups // 2
-            for order, checks, retired, removed in [
-                ("firstforward", 2 * groups - 1, 0, groups),
-                ("firstreverse", groups * (groups + 1) // 2 + groups - 1, 0, groups),
-                ("alternate", 2 * groups + half * (half + 1) // 2, half, 2 * groups),
-                ("batches", 4 * groups + half, groups, 4 * groups),
+            for order, old_checks, checks, retired, removed in [
+                ("firstforward", 2 * groups - 1, 2 * groups - 1, 0, groups),
+                # Cold walk to the tail, then two checks at the tail and three per predecessor.
+                ("firstreverse", groups * (groups + 1) // 2 + groups - 1, 4 * groups - 4, 0, groups),
+                # Each odd group is one hop from the previous successor hint.
+                ("alternate", 2 * groups + half * (half + 1) // 2, 5 * half, half, 2 * groups),
+                # One extra check to reach the second group in each reversed pair.
+                ("batches", 4 * groups + half, 4 * groups + half, groups, 4 * groups),
             ]:
                 name = f"erase_raw_{order}_u32_g{groups}_k4"
-                self.assertEqual(work[name]["group_checks"], checks, name)
+                self.assertEqual(work[name]["group_checks"], old_checks if legacy else checks, name)
                 self.assertEqual(work[name]["groups_retired"], retired, name)
                 self.assertEqual(work[name]["lookups"], removed, name)
                 self.assertEqual(rows[name]["operations"], removed, name)
                 self.assertEqual(rows[name]["live_after"], 4 * groups - removed, name)
             if groups <= 512:
+                for slots in (4, 4096 // groups):
+                    n = groups * slots
+                    suffix = f"g{groups}_k{slots}"
+                    # Full reverse erasure pays for one cold walk, then each
+                    # retired tail leaves the previous group as the next hint.
+                    extra = groups * (groups - 1) // 2 if legacy else groups - 1
+                    for api in ("raw", "handle", "pinned"):
+                        for order, expected in (("forward", n), ("reverse", n + extra)):
+                            name = f"erase_{api}_{order}_{suffix}"
+                            self.assertEqual(work[name]["group_checks"], expected, name)
                 for order in ("forward", "firstforward", "firstreverse", "alternate", "batches", "random"):
                     suffix = f"g{groups}_k4"
                     ref = work[f"erase_raw_{order}_u32_{suffix}"]
@@ -354,6 +368,17 @@ class ComparisonTests(unittest.TestCase):
                                   work=dict(base=work, candidate=work), summary={"filter_retain_keep_u32_n8192": {}}))
         self.assertIn("Checks/unit", "\n".join(lines))
         self.assertIn("0.000 → 0.000", lines[-1])
+
+    def test_erase_hooks_match_both_revisions_and_reject_unknown_signatures(self):
+        current = ("unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16) {",
+                   "unsafe fn move_to_reserved_list(&mut self, group: NonNull<Group<T, A>>, prefer_prev: bool) {")
+        old = (current[0].replace(") {", ", order: EraseOrder) {"),
+               current[1].replace("prefer_prev: bool", "order: EraseOrder"))
+        for pair in (current, old):
+            self.assertEqual(study.erase_hooks("\n".join(pair)), pair)
+        for invalid in (current[:1], (current[0], old[1]), current + old, current + current):
+            with self.assertRaisesRegex(ValueError, "erasure hooks"):
+                study.erase_hooks("\n".join(invalid))
 
     def test_work_requires_cross_revision_baseline(self):
         for flags in ([], ["--study", "AA"], ["--study", "pool"], ["--study", "blocks"]):
