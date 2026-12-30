@@ -95,7 +95,8 @@ The stable and pinned views restrict access to protect outstanding handles.
 ## Features
 
 - **Stable addresses** — inserting and erasing other elements preserves live slot addresses. See [stability rules](#stability-rules) for raw access and compaction.
-- **Amortized O(1) insertion** — vacant slots are reused. Targeted erasure locates the block using a cached hint and can scan the block list.
+- **Amortized O(1) insertion** — vacant slots are reused.
+- **Address lookup and targeted erasure** — the search alternates between successors and predecessors of a cached block. A target `d` blocks away takes at most `2d + 1` block checks. Without a hint the search starts at the head. A miss checks each active block at most once.
 - **Bidirectional iteration** — `iter`, `iter_mut`, and `IntoIterator`.
 - **Iterator jumps** — `nth` and `nth_back` skip whole blocks using live counts. Consuming iterators drop skipped values in order when `T` needs destruction.
 - **In-place construction** — `insert_with_uninit_raw` and `insert_with_uninit_raw_mut` using `MaybeUninit`.
