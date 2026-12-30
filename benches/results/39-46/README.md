@@ -178,7 +178,8 @@ Repeat on a quiet host without `--quick` before drawing speedup conclusions.
 
 ## Reproduction
 
-Use the checkout containing this report. The [runner](../../compare.py)
+Use a checkout of [3191d84](https://github.com/Librazy/hive/commit/3191d8422f5e5a369168e78462c92578c8dd3934)
+for the measured harness. The [runner](../../compare.py)
 overlays its own harness on two clean snapshots of `482142a`.
 Harness SHA-256 is `de65ae5b4f87d89dd4451222cb9394c82af94ff7654d2e9305701832e25b9662`.
 Both builds use the default ISA and benchmark features on an Intel Core

@@ -61,7 +61,11 @@ pub mod study_work {
     if variant == "blocks":
         instrument_blocks(edit)
     else:
-        instrument_lookup_and_drops(edit, variant)
+        if variant == "baseline":
+            instrument_baseline(edit, (root / "src/hive.rs").read_text(encoding="utf-8"))
+        elif variant != "pool":
+            instrument_scanner(edit, variant)
+        instrument_lookup_and_drops(edit)
     site = "start_measurement(self.initial);\n        f();"
     edit("benches/src/bin/allocations.rs", site,
          "hive::study_work::take();\n" + site + """
@@ -70,11 +74,7 @@ pub mod study_work {
     edit("benches/src/bin/allocations.rs", site, site + ' eprintln!("hive-work {work:?}");')
 
 
-def instrument_lookup_and_drops(edit, variant):
-    if variant == "baseline":
-        instrument_baseline(edit)
-    elif variant != "pool":
-        instrument_scanner(edit, variant)
+def instrument_lookup_and_drops(edit):
     site = "pub(crate) unsafe fn contains_address(&self, element: *const u8) -> bool {"
     edit("src/group.rs", site, site + " crate::study_work::count(5);")
     for path, site in [("benches/src/study.rs", "impl<T: Copy> Drop for Cheap<T> {"),
@@ -118,15 +118,29 @@ BASELINE_COUNTERS = ("lookups", "single_erases", "range_erases", "whole_groups",
                      "groups_retired", "group_checks", "drops")
 
 
-def instrument_baseline(edit):
+def erase_hooks(source):
+    # The candidate harness instruments both sides of #39. Require one
+    # consistent pair of signatures, including on shallow checkouts.
+    finish = "unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16"
+    retire = "unsafe fn move_to_reserved_list(&mut self, group: NonNull<Group<T, A>>"
+    pairs = [(finish + ", order: EraseOrder) {", retire + ", order: EraseOrder) {"),
+             (finish + ") {", retire + ", prefer_prev: bool) {")]
+    matches = [pair for pair in pairs if all(site in source for site in pair)]
+    if len(matches) != 1 or source.count(finish) != 1 or source.count(retire) != 1:
+        raise ValueError("unexpected erasure hooks in src/hive.rs")
+    return matches[0]
+
+
+def instrument_baseline(edit, source):
     # Count partial and whole-group erase paths separately. The last
     # single-slot erase in a group also retires that group.
+    finish, retire = erase_hooks(source)
     sites = [
         "let group = self.find_group_for(byte_ptr)?;",
-        "unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16, order: EraseOrder) {",
+        finish,
         "unsafe fn finish_range_erase(&mut self, group: NonNull<Group<T, A>>, index: u16, len: u16) {",
         "self.drop_selected(group, &selected[..count]);",
-        "unsafe fn move_to_reserved_list(&mut self, group: NonNull<Group<T, A>>, order: EraseOrder) {",
+        retire,
     ]
     for counter, site in enumerate(sites):
         edit("src/hive.rs", site, site + f" crate::study_work::count({counter});")
