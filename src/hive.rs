@@ -1732,8 +1732,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 self.add_to_erasures_list(group);
             }
         } else {
-            // A descending run ends at slot zero. Bias the hint toward
-            // its predecessor without tracking traversal history.
+            // Slot zero suggests a descending run. A vacant prefix can hide
+            // one, and a forward sweep can leave only slot zero live. Either
+            // way, the surviving neighbors are adjacent after unlinking.
             self.finish_group_erase(group, index == 0);
         }
     }
