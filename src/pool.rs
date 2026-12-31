@@ -645,3 +645,80 @@ unsafe impl<T: Send, A: Allocator + Clone + Send> Send for SyncPooled<T, A> {}
 
 #[cfg(feature = "std")]
 unsafe impl<T: Sync, A: Allocator + Clone + Send> Sync for SyncPooled<T, A> {}
+
+#[cfg(all(test, feature = "std"))]
+mod tests {
+    use super::*;
+    use crate::allocator::AllocError;
+    use alloc::rc::Rc;
+    use core::alloc::Layout;
+    use core::cell::Cell;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::TryLockError;
+
+    #[test]
+    fn sync_pooled_unwind_safety_does_not_require_allocator_bounds() {
+        // Type-check both shared and owned captures for any pool allocator.
+        fn check<A: Allocator + Clone>(guard: SyncPooled<u32, A>) {
+            assert_eq!(catch_unwind(|| *guard).unwrap(), 42);
+            catch_unwind(move || drop(guard)).unwrap();
+        }
+
+        let pool = SyncPool::new();
+        check(pool.insert(42));
+        assert!(pool.is_empty());
+    }
+
+    #[derive(Clone)]
+    struct FailAlloc;
+
+    // SAFETY: No allocation ever succeeds.
+    unsafe impl Allocator for FailAlloc {
+        fn allocate(&self, _: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            Err(AllocError)
+        }
+
+        unsafe fn deallocate(&self, _: NonNull<u8>, _: Layout) {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn pool_failed_insert_releases_borrow_before_dropping_value() {
+        struct Probe<'a>(Rc<Pool<Self, FailAlloc>>, &'a Cell<bool>);
+        impl Drop for Probe<'_> {
+            fn drop(&mut self) {
+                // Avoid a second panic during unwinding if the borrow is still held.
+                self.1.set(self.0.storage.try_borrow().is_ok());
+            }
+        }
+
+        let released = Cell::new(false);
+        let pool = Rc::new(Pool::new_in(FailAlloc));
+        let value = Probe(pool.clone(), &released);
+        assert!(catch_unwind(AssertUnwindSafe(|| drop(pool.insert(value)))).is_err());
+        assert!(released.get());
+        assert!(pool.is_empty());
+    }
+
+    #[test]
+    fn sync_pool_failed_insert_unlocks_before_dropping_value() {
+        struct Probe<'a>(SyncPool<Self, FailAlloc>, &'a Cell<bool>);
+        impl Drop for Probe<'_> {
+            fn drop(&mut self) {
+                // A poisoned lock is available to the pool. Avoid blocking on a regression.
+                self.1.set(!matches!(
+                    self.0.storage.try_lock(),
+                    Err(TryLockError::WouldBlock)
+                ));
+            }
+        }
+
+        let released = Cell::new(false);
+        let pool = SyncPool::new_in(FailAlloc);
+        let value = Probe(pool.clone(), &released);
+        assert!(catch_unwind(AssertUnwindSafe(|| drop(pool.insert(value)))).is_err());
+        assert!(released.get());
+        assert!(pool.is_empty());
+    }
+}
