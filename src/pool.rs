@@ -655,7 +655,7 @@ impl<T, A: Allocator + Clone> Drop for SyncPooled<T, A> {
 }
 
 // The guard keeps the storage alive. Only its owner can mutate the value,
-// and the group and index are used only under the storage lock.
+// and the group is accessed only under the storage lock to release the slot.
 #[cfg(feature = "std")]
 unsafe impl<T: Send, A: Allocator + Clone + Send> Send for SyncPooled<T, A> {}
 

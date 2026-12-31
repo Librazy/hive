@@ -866,13 +866,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 
 // ── Insert ──
 
-// Coordinates are valid only while this exact slot stays occupied in its
-// original hive. Keep the element pointer so guards can dereference it
-// without touching group metadata (in particular, outside a SyncPool lock).
+// The slot stays in its original group until release. Keep the pointer for
+// direct access outside a SyncPool lock and derive the index only on release.
 pub(crate) struct Slot<T, A: Allocator> {
     pub(crate) ptr: NonNull<T>,
     group: NonNull<Group<T, A>>,
-    index: u16,
 }
 
 impl<T, A: Allocator> Slot<T, A> {
@@ -881,7 +879,6 @@ impl<T, A: Allocator> Slot<T, A> {
         Self {
             ptr: NonNull::new_unchecked((*group.as_ptr()).element_ptr_mut(index)),
             group,
-            index,
         }
     }
 }
@@ -1624,7 +1621,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// coordinates since reservation. The caller must have exclusive access
     /// and the value must be uninitialized, already dropped, or need no drop glue.
     pub(crate) unsafe fn release_slot_without_drop(&mut self, slot: &Slot<T, A>) {
-        self.finish_erase(slot.group, slot.index);
+        let index = Self::selected_index(slot.group, slot.ptr.as_ptr());
+        self.finish_erase(slot.group, index);
     }
 
     // Each pointer identifies a distinct live slot in traversal order.
@@ -1679,8 +1677,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
     }
 
-    // The pointer belongs to a live slot in group. Derive writable pointers
-    // from the allocation when entering destructors.
+    // The pointer belongs to an occupied slot in group. Only its address is
+    // needed, so the slot may already have been dropped or be uninitialized.
     unsafe fn selected_index(group: NonNull<Group<T, A>>, ptr: *mut T) -> u16 {
         let offset = ptr.addr() - (*group.as_ptr()).elements_base().addr();
         (offset / Group::<T, A>::SLOT_SIZE) as u16
