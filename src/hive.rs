@@ -2597,7 +2597,15 @@ mod tests {
         use crate::group::ADDRESS_CHECKS;
         let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
         let slots: alloc::vec::Vec<_> = (0usize..24).map(|i| hive.insert_raw(i)).collect();
+        let foreign = 42usize;
         for (start, order) in [(2, [2, 3, 1, 4, 0, 5]), (4, [4, 5, 3, 2, 1, 0])] {
+            assert!(hive.get_raw(slots[start * 4]).is_some());
+            let hint = hive.lookup_hint.get();
+            ADDRESS_CHECKS.set(0);
+            assert!(hive.get_raw(&foreign).is_none());
+            assert_eq!(ADDRESS_CHECKS.get(), order.len());
+            assert_eq!(hive.lookup_hint.get(), hint);
+
             for (distance, target) in order.into_iter().enumerate() {
                 assert!(hive.get_raw(slots[start * 4]).is_some());
                 ADDRESS_CHECKS.set(0);
