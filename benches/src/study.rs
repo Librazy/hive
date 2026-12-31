@@ -293,7 +293,7 @@ fn filter_case(op: Filter, removal: Removal, items: usize, width: Width) -> Stud
     }
 }
 
-pub(crate) fn shuffle<T>(indices: &mut [T], seed: &mut u64) {
+pub fn shuffle<T>(indices: &mut [T], seed: &mut u64) {
     for i in (1..indices.len()).rev() {
         *seed ^= *seed << 13;
         *seed ^= *seed >> 7;

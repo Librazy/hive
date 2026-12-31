@@ -54,3 +54,9 @@ required-features = ["std"]
 name = "gungraun_comparison"
 path = "gungraun_comparison.rs"
 harness = false
+
+[[bench]]
+name = "cycles"
+path = "cycles.rs"
+harness = false
+required-features = ["std"]

@@ -33,7 +33,7 @@ def harness():
     paths = ["benches/diagnostics.py", "benches/sensitivity.py", "benches/Cargo.toml",
              "benches/build.rs", "benches/operations.rs", "benches/common.rs", "benches/study.rs",
              "benches/study.py", "benches/pools.rs", "benches/measure.rs", "benches/layout.rs", "benches/blocks.rs",
-             "benches/comparison.rs", "benches/gungraun_comparison.rs", "benches/compare.py"]
+             "benches/cycles.rs", "benches/comparison.rs", "benches/gungraun_comparison.rs", "benches/compare.py"]
     paths.extend(p.relative_to(ROOT).as_posix() for p in (ROOT / "benches/src").rglob("*.rs"))
     files = {p: (ROOT / p).read_bytes() for p in sorted(paths)}
     # Keep the harness self-contained even on revisions predating the shared probe.
@@ -119,7 +119,7 @@ def extract_sources(directory, sha):
 def benchmark(suite):
     if suite in ("pool", "contention"):
         return "pools"
-    if suite in ("layout", "blocks"):
+    if suite in ("layout", "blocks", "cycles"):
         return suite
     return "study" if suite else "operations"
 
@@ -147,8 +147,11 @@ def snapshot(directory, sha, files, profile, suite=None, variant=None):
                     cargo=output("cargo", "-V", cwd=directory),
                     executables={name: dict(sha256=sha256(Path(path)), bytes=Path(path).stat().st_size)
                                  for name, path in binaries.items()})
-    probe = ["--" + suite] if suite == "baseline" or bench in ("pools", "layout", "blocks") else ["--study"] if suite else []
-    raw = output(binaries["allocations"], *probe, cwd=directory, env=env)
+    if suite == "cycles":
+        raw = output(binaries[bench], "--list", cwd=directory, env=env)
+    else:
+        probe = ["--" + suite] if suite == "baseline" or bench in ("pools", "layout", "blocks") else ["--study"] if suite else []
+        raw = output(binaries["allocations"], *probe, cwd=directory, env=env)
     return binaries[bench], parse_allocations(raw), compiler, metadata
 
 
@@ -266,6 +269,49 @@ def measure(binary, folder, flags, cases):
     return result
 
 
+def measure_cycles(binary, folder, flags, cases):
+    # All three phases must come from the same passes through the pool.
+    folder.mkdir()
+    raw = output(binary, "--bench", *flags, *cases)
+    (folder / "cycles.csv").write_text(raw + "\n", encoding="utf-8")
+    rows = parse_allocations(raw)
+    if rows.keys() != cases.keys():
+        raise ValueError("cycle measurements differ from selected cases")
+    result = {}
+    for name, row in rows.items():
+        operations = row["passes"] * cases[name]["operations"]
+        fill, shuffle, clear = row["fill_ns"], row["shuffle_ns"], row["clear_ns"]
+        valid_order = shuffle > 0 if name.endswith("_random") else shuffle == 0
+        if min(operations, fill, clear) <= 0 or not valid_order:
+            raise ValueError(f"invalid cycle measurements for {name}")
+        result[name] = (fill + shuffle + clear) / operations
+        result[f"{name}.fill"] = fill / operations
+        result[f"{name}.shuffle"] = shuffle / operations
+        result[f"{name}.clear"] = clear / operations
+    return result
+
+
+def cycle_table(data):
+    lines = ["", "Pool cycles in ns/guard, base → candidate. Total includes shuffling for random order.",
+             "", "| Case | Guard B | Fill | Shuffle | Clear | Total | Total ratio [range] | A/A range |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for name, total in data["summary"].items():
+        phases = []
+        for phase in ("fill", "shuffle", "clear"):
+            if phase == "shuffle" and name.endswith("_forward"):
+                phases.append("—")
+                continue
+            s = summarize(data["rounds"], f"{name}.{phase}")
+            phases.append(f"{s['base_ns']:.3f} → {s['candidate_ns']:.3f}")
+        a, b = (side[name]["guard_bytes"] for side in data["workloads"].values())
+        r, aa = total["paired_ratios"], total["aa_ratios"]
+        lines.append(f"| {name} | {a} → {b} | " + " | ".join(phases) +
+                     f" | {total['base_ns']:.3f} → {total['candidate_ns']:.3f} | "
+                     f"{total['ratio']:.3f} [{min(r):.3f}, {max(r):.3f}] | "
+                     f"{min(aa):.3f}–{max(aa):.3f} |")
+    return lines
+
+
 def callgrind(directory, folder, cases, profile):
     env = dict(os.environ, CARGO_TARGET_DIR=str(directory / "target"), GUNGRAUN_HOME=str(folder))
     subprocess.run(["cargo", "bench", "--profile", profile, "--locked", "-p", "hive-benches", "--bench",
@@ -319,6 +365,8 @@ def report(data):
              f"{data['rustc'].splitlines()[0]} · {data['target']} · harness {data['harness_sha256'][:12]}",
              "", "Cargo rustflags for both builds", "", "    " + json.dumps(data["rustflags"]["base"]),
              "", "Geometric means per operation. Brackets show observed ranges across processes."]
+    if data.get("study") == "cycles":
+        return "\n".join(lines + cycle_table(data)) + "\n"
     if data.get("study") == "contention":
         return "\n".join(lines + study.contention_table(data)) + "\n"
     lines += ["", "| Case | Base ns | Candidate ns | Candidate/base [range] | A/A range | Scratch peak B |",
@@ -372,8 +420,8 @@ def main():
     parser.add_argument("--profile", choices=["release", "bench"], default="release")
     parser.add_argument("--vary", help="compare default with comma-separated one-factor variants")
     parser.add_argument("--cases", help="comma-separated exact case names for native timings")
-    parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC", "pool", "contention", "layout", "blocks"],
-                        help="Phase 2 workloads, pool release, contention, group layout, reshape/splice or pinned #17 variants")
+    parser.add_argument("--study", choices=["baseline", "AA", "AB", "BC", "AC", "pool", "cycles", "contention", "layout", "blocks"],
+                        help="Phase 2 workloads, pool release, cycles, contention, group layout, reshape/splice or pinned #17 variants")
     parser.add_argument("--work", action="store_true",
                         help="collect lookup, filtering and drop counters with --study baseline")
     parser.add_argument("--inspect", action="store_true", help="keep binaries and objdump output")
@@ -382,6 +430,9 @@ def main():
     args = parser.parse_args()
     if args.work and args.study != "baseline":
         parser.error("--work requires --study baseline")
+    cycles = args.study == "cycles"
+    if cycles and (args.counters or args.callgrind):
+        parser.error("cycles measures elapsed time only")
     contention = args.study == "contention"
     if contention and (args.cpu is not None or args.counters or args.callgrind):
         parser.error("contention uses wall time only and accepts --cpus instead of --cpu")
@@ -392,7 +443,7 @@ def main():
             available = pin(None, contention=True, cpus=args.cpus, check_only=True)
         except ValueError as error:
             parser.error(str(error))
-    if contention and args.vary and "noinline" in args.vary.split(","):
+    if (contention or cycles) and args.vary and "noinline" in args.vary.split(","):
         parser.error("noinline only applies to the single-thread measurement callback")
     if args.rounds < 2 or args.rounds % 2:
         parser.error("use an even number of rounds >= 2 for balanced order")
@@ -426,23 +477,29 @@ def main():
                  for side, ref in [("base", args.base), ("candidate", args.candidate)]}
     if pair and set(revisions.values()) != {study.REFERENCE}:
         parser.error(f"both scanner inputs must be {study.REFERENCE}")
-    flags = ["--warm-up-time", "0.05" if args.quick else "0.5",
-             "--measurement-time", "0.1" if args.quick else "1",
-             "--sample-size", "10" if args.quick else "20"]
-    if args.quick:
-        flags += ["--nresamples", "1000"]
     data = dict(revisions=revisions, harness_sha256=digest.hexdigest(),
                 builds={}, cpu=cpu_name(), os=platform.platform(),
                 profile=args.profile, features=["std"], allocator="System (global + forwarding probe)",
                 build_env=build_environment(),
-                criterion_args=flags, rounds=[], simulated_callgrind_per_op={})
+                rounds=[], simulated_callgrind_per_op={})
     if args.study:
         data["study"] = args.study
     if pair:
         data["scanner"] = dict(pair=pair, patch=study.SCANNER)
     if pair or args.work or args.study in ("pool", "layout", "blocks"):
         data["work"] = {}
-    rows_key = "workloads" if contention else "allocations"
+    if cycles:
+        flags = ["--quick"] if args.quick else []
+        data["cycle_args"] = flags
+        data["allocator"] = "System (global)"
+    else:
+        flags = ["--warm-up-time", "0.05" if args.quick else "0.5",
+                 "--measurement-time", "0.1" if args.quick else "1",
+                 "--sample-size", "10" if args.quick else "20"]
+        if args.quick:
+            flags += ["--nresamples", "1000"]
+        data["criterion_args"] = flags
+    rows_key = "workloads" if contention or cycles else "allocations"
     data[rows_key] = {}
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         binaries = {}
@@ -494,7 +551,7 @@ def main():
                     Path(tmp) / side, out / "callgrind" / side, base, args.profile)
         if selected is not None:
             base = {name: base[name] for name in selected}
-        if selected is not None or args.study in ("pool", "contention"):
+        if not cycles and (selected is not None or args.study in ("pool", "contention")):
             flags.append("^operations/(" + "|".join(map(re.escape, base)) + ")$")
         if args.callgrind and args.study:
             for side, binary in binaries.items():
@@ -506,10 +563,11 @@ def main():
         if args.counters:
             data["native_per_op"] = {side: counters(path, out / f"perf-{side}", base)
                                      for side, path in binaries.items()}
+        measure_round = measure_cycles if cycles else measure
         for number in range(1, args.rounds + 1):
             schedule = round_schedule(number, binaries)
             print(f"Round {number}: {' → '.join(schedule)}", flush=True)
-            data["rounds"].append({side: measure(binary, out / f"{number}-{side}", flags, base)
+            data["rounds"].append({side: measure_round(binary, out / f"{number}-{side}", flags, base)
                                    for side, binary in schedule.items()})
     data["summary"] = {name: summarize(data["rounds"], name) for name in base}
     (out / "comparison.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

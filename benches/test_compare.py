@@ -14,7 +14,7 @@ from unittest.mock import patch
 import study
 from compare import (Compiler, build_environment, build_outputs, cargo_messages, common_build,
                      common_compiler, extract_sources, harness, main, pin,
-                     output, parse_allocations, per_operation, read_profiles, report,
+                     measure_cycles, output, parse_allocations, per_operation, read_profiles, report,
                      round_schedule, snapshot, snapshot_parent, summarize)
 from diagnostics import parse_stat, profiles, sha256
 from sensitivity import digest, overrides, warnings
@@ -202,6 +202,30 @@ class ComparisonTests(unittest.TestCase):
                 study.layout_work("example", row, [2, 8, headers + 20, 32, 20, 0, 0])
             with self.assertRaisesRegex(ValueError, "group capacity"):
                 study.layout_work("example", row, [2, 8, headers, 32, 20, 1, 4])
+
+    def test_pool_cycle_matrix_and_phase_accounting(self):
+        messages = output("cargo", "build", "--locked", "-p", "hive-benches",
+                          "--bench", "cycles", "--message-format=json")
+        binaries, _ = build_outputs(messages)
+        binary = binaries["cycles"]
+        cases = parse_allocations(output(binary, "--list"))
+        self.assertEqual(set(cases), {
+            f"{pool}_{work}_{order}" for pool in ("pool", "sync")
+            for work in ("push", "read", "update") for order in ("forward", "random")
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "round"
+            result = measure_cycles(binary, folder, ["--quick"], cases)
+            raw = parse_allocations((folder / "cycles.csv").read_text(encoding="utf-8"))
+            for name, case in cases.items():
+                self.assertEqual((case["operations"], case["slots_per_group"]), (100000, 1000))
+                phases = [result[f"{name}.{p}"] for p in ("fill", "shuffle", "clear")]
+                self.assertEqual(phases[1] > 0, name.endswith("_random"))
+                self.assertAlmostEqual(result[name], sum(phases))
+                self.assertEqual(phases[0], raw[name]["fill_ns"] / (100000 * raw[name]["passes"]))
+            one = "sync_update_random"
+            subset = measure_cycles(binary, Path(tmp) / "subset", ["--quick"], {one: cases[one]})
+            self.assertEqual(set(subset), {one, one + ".fill", one + ".shuffle", one + ".clear"})
 
     def test_pool_release_accounting_and_worker_inventory(self):
         command = ("cargo", "run", "--quiet", "--locked", "-p", "hive-benches", "--bin", "allocations", "--")
