@@ -1,7 +1,7 @@
 # Comparing Hive revisions
 
 Use the opt-in `--study` workloads for the [#17 scanner study and Phase 2
-baselines](STUDY.md), [#45 pool release and contention](results/45/README.md),
+baselines](STUDY.md), [pool guard cycles](#pool-guard-cycles), [#45 pool release and contention](results/45/README.md),
 [#47 group layout](results/47/README.md) and
 [#48 reshape and splice](results/48/README.md). The commands below run
 the original 21 cases.
@@ -72,7 +72,7 @@ that still requires that feature.
 - `comparison.json` includes revision and harness identifiers, host, compiler,
   flags, features, workload sizes, allocations, throughput, per-round timings
   and optional simulated events. The `rustflags.base` and `rustflags.candidate`
-  arrays preserve Cargo's argument boundaries and order. Each round has a directory per process with
+  arrays preserve Cargo's argument boundaries and order. For Criterion benchmarks each round has a directory per process with
   the Criterion log and raw `operations/<case>/new/sample.json` files.
 - Odd rounds run baseline then candidate. Even rounds run candidate then
   baseline. The **same baseline executable** runs again as a control, last in
@@ -86,13 +86,50 @@ that still requires that feature.
   takes `--cpus` and reports wall time with worker counts in `workloads`.
   It omits allocation and event counters. Other platforms run unpinned.
   Each process warms up every case.
-  By default four rounds use 20 samples, 0.5 s warm-up and a 1 s measurement
+  By default four Criterion rounds use 20 samples, 0.5 s warm-up and a 1 s measurement
   target per case. Quick mode uses 10 samples, 50 ms and 100 ms respectively.
   Use quick mode to check the harness, not to make merge decisions.
 - Each process estimate divides total measured nanoseconds by total completed
   operations across its samples. Reported means are geometric across rounds.
   Check absolute values, paired ratios and controls together. Investigate
   changes that switch direction across callers or builds.
+
+## Pool guard cycles
+
+Use `--study cycles` to compare work done between guard construction and
+`Vec::push`, including the cost of storing and releasing the guards.
+
+```sh
+python3 benches/compare.py origin/main HEAD --study cycles --rounds 8 --out target/cycles
+```
+
+The 12 cases combine `pool` or single-threaded `sync`, one of the three
+fill loops below, and `forward` or `random` clear order. Select exact names
+with e.g. `--cases pool_push_forward,pool_update_random`.
+
+- `push` inserts successive integers and immediately stores each guard.
+- `read` consumes the same value with `black_box(*guard)` before the push.
+- `update` inserts precomputed prices, applies a 10% discount for prices
+  of at least 10,000 and sums the adjusted values before storing the guards.
+  Only the price slice and batch total need barriers for this computation.
+  The guard itself stays visible to the optimizer.
+
+Each case reuses a vector and a pool of 100 groups of 1,000 plain `u64`
+values. One untimed pass grows the pool and checks the stored values.
+The [cycle executable](cycles.rs) then times complete passes for at least
+250 ms per case (25 ms with `--quick`). It uses its own phase clock instead
+of Criterion so each fill, optional shuffle (seed `0x520067`) and clear
+comes from the same pass. The update loop checks its total on every pass.
+The executable verifies the empty pool and retained capacity after timing.
+
+Each process saves aggregate nanoseconds and pass counts in `cycles.csv`.
+In `comparison.json`, each round records ns/guard under the case name for
+the total and suffixes `.fill`, `.shuffle` and `.clear` for the phases.
+The report takes geometric means of process estimates, so the phase means
+may not add up to the mean total. Forward cases skip the shuffle.
+The suite reports guard sizes and elapsed time only. Use `--study pool`
+for isolated release and allocation counts, or `--study contention` for
+worker threads.
 
 ## Sensitivity across builds
 
