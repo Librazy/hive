@@ -779,6 +779,66 @@ mod tests {
     }
 
     #[test]
+    fn pool_release_recovers_indices_across_slot_strides() {
+        fn exercise<T: Default, G: Deref<Target = T>>(insert: impl Fn(T) -> G) {
+            let mut guards = core::array::from_fn::<_, 12, _>(|_| Some(insert(T::default())));
+            let address = |g: &G| core::ptr::from_ref(&**g).addr();
+            let original = guards.each_ref().map(|g| address(g.as_ref().unwrap()));
+            let mut expected = original;
+            expected.sort_unstable();
+            assert!(expected.windows(2).all(|w| w[0] != w[1]));
+
+            // Retire the middle group and leave a hole in each neighbor.
+            for i in [6, 4, 7, 5, 1, 10] {
+                drop(guards[i].take());
+            }
+            for g in &mut guards {
+                g.get_or_insert_with(|| insert(T::default()));
+            }
+            let mut actual = guards.each_ref().map(|g| address(g.as_ref().unwrap()));
+            for i in [0, 2, 3, 8, 9, 11] {
+                assert_eq!(actual[i], original[i]);
+            }
+            // Vacancies may be filled in any order, including for ZSTs.
+            actual.sort_unstable();
+            assert_eq!(actual, expected);
+        }
+
+        fn check<T: Default>() {
+            let limits = BlockCapacityLimits::new(4, 4);
+            let pool = Pool::<T>::try_new(limits).unwrap();
+            let sync = SyncPool::<T>::try_new(limits).unwrap();
+            ADDRESS_CHECKS.set(0);
+            exercise(|v| pool.insert(v));
+            exercise(|v| sync.insert(v));
+            assert_eq!((pool.len(), pool.capacity()), (0, 12));
+            assert_eq!((sync.len(), sync.capacity()), (0, 12));
+            assert_eq!(ADDRESS_CHECKS.get(), 0);
+        }
+
+        #[derive(Default)]
+        #[repr(align(64))]
+        struct AlignedZst;
+
+        // A six-byte stride with index recovery after drop_in_place.
+        #[derive(Default)]
+        struct WithDrop([u8; 5]);
+        impl Drop for WithDrop {
+            fn drop(&mut self) {
+                assert_eq!(self.0, [0; 5]);
+            }
+        }
+
+        check::<()>();
+        check::<AlignedZst>();
+        check::<u8>();
+        check::<[u8; 3]>();
+        check::<[u8; 5]>();
+        check::<[u8; 27]>();
+        check::<WithDrop>();
+    }
+
+    #[test]
     fn pool_release_with_drop_glue_skips_lookup() {
         use alloc::boxed::Box;
 
