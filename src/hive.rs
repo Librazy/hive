@@ -344,19 +344,29 @@ impl<T, A: Allocator> Hive<T, A> {
             // disjoint parts of the active list, so a miss visits each group once.
             forward = (*gp).next;
             let mut backward = (*gp).prev;
-            while let Some(prev) = backward {
-                if let Some(next) = forward {
-                    if (*next.as_ptr()).contains_address(element) {
-                        self.lookup_hint.set(Some(next));
-                        return Some(next);
-                    }
-                    forward = (*next.as_ptr()).next;
+            while let (Some(next), Some(prev)) = (forward, backward) {
+                if (*next.as_ptr()).contains_address(element) {
+                    self.lookup_hint.set(Some(next));
+                    return Some(next);
                 }
+                forward = (*next.as_ptr()).next;
                 if (*prev.as_ptr()).contains_address(element) {
                     self.lookup_hint.set(Some(prev));
                     return Some(prev);
                 }
                 backward = (*prev.as_ptr()).prev;
+            }
+
+            // If the forward walk reached the tail first, only predecessors remain.
+            if backward.is_some() {
+                while let Some(prev) = backward {
+                    if (*prev.as_ptr()).contains_address(element) {
+                        self.lookup_hint.set(Some(prev));
+                        return Some(prev);
+                    }
+                    backward = (*prev.as_ptr()).prev;
+                }
+                return None;
             }
         }
 
