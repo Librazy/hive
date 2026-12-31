@@ -866,6 +866,26 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 
 // ── Insert ──
 
+// Coordinates are valid only while this exact slot stays occupied in its
+// original hive. Keep the element pointer so guards can dereference it
+// without touching group metadata (in particular, outside a SyncPool lock).
+pub(crate) struct Slot<T, A: Allocator> {
+    pub(crate) ptr: NonNull<T>,
+    group: NonNull<Group<T, A>>,
+    index: u16,
+}
+
+impl<T, A: Allocator> Slot<T, A> {
+    // The group must be allocated and the index in bounds.
+    unsafe fn new(group: NonNull<Group<T, A>>, index: u16) -> Self {
+        Self {
+            ptr: NonNull::new_unchecked((*group.as_ptr()).element_ptr_mut(index)),
+            group,
+            index,
+        }
+    }
+}
+
 impl<T, A: Allocator + Clone> Hive<T, A> {
     /// Inserts a value and borrows it until the last use of the returned reference.
     /// Use [`Self::stable_access`] to keep multiple insertions borrowed together.
@@ -1003,7 +1023,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 if !(*tail.as_ptr()).is_full() {
                     // The tail is untouched if Default panics before the write.
                     self.insert_append_tail_with(|slot| {
-                        slot.write(T::default());
+                        slot.ptr.as_ptr().write(T::default());
+                        slot.ptr.as_ptr()
                     })
                 } else {
                     self.insert_default_new_group()
@@ -1112,17 +1133,31 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// On success the owner must keep the value pinned through destruction.
     #[cfg(feature = "pin-init")]
     pub(crate) unsafe fn init_slot<I: Init<T, E>, E>(&mut self, init: I) -> Result<*mut T, E> {
-        let ptr = self.reserve_uninitialized_slot();
-        if let Err(error) = pin_init_slot(ptr, init) {
-            self.release_slot_without_drop(ptr);
+        let slot = self.reserve_uninitialized_slot();
+        if let Err(error) = pin_init_slot(slot.ptr, init) {
+            self.release_slot_without_drop(&slot);
             return Err(error);
         }
-        Ok(ptr.as_ptr())
+        Ok(slot.ptr.as_ptr())
     }
 
     unsafe fn insert_raw_mut_with<F>(&mut self, f: F) -> *mut T
     where
         F: FnOnce(&mut MaybeUninit<T>),
+    {
+        self.insert_slot_with(|slot| {
+            f(&mut *slot.ptr.as_ptr().cast());
+            slot.ptr.as_ptr()
+        })
+    }
+
+    // Let ordinary insertions return just the pointer while reservations
+    // keep the coordinates. The callback must not unwind or reenter the hive.
+    // Inline the dispatch so returning a full Slot avoids an extra copy.
+    #[inline(always)]
+    unsafe fn insert_slot_with<F, R>(&mut self, f: F) -> R
+    where
+        F: FnOnce(Slot<T, A>) -> R,
     {
         if let Some(eg) = self.erasure_groups_head {
             self.insert_reuse_erased_with(f, eg)
@@ -1143,8 +1178,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// The caller must initialize it or release it without dropping before
     /// exposing the slot to any operation that reads or drops its contents.
-    pub(crate) unsafe fn reserve_uninitialized_slot(&mut self) -> NonNull<T> {
-        NonNull::new_unchecked(self.insert_raw_mut_with(|_| {}))
+    pub(crate) unsafe fn reserve_uninitialized_slot(&mut self) -> Slot<T, A> {
+        self.insert_slot_with(core::convert::identity)
     }
 
     unsafe fn insert_default_first(&mut self) -> *mut T
@@ -1226,9 +1261,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
     }
 
-    unsafe fn insert_first_with<F>(&mut self, f: F) -> *mut T
+    unsafe fn insert_first_with<F, R>(&mut self, f: F) -> R
     where
-        F: FnOnce(&mut MaybeUninit<T>),
+        F: FnOnce(Slot<T, A>) -> R,
     {
         let group = if self.reserved_groups.is_some() {
             self.reuse_reserved_group(None)
@@ -1236,39 +1271,40 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             self.allocate_new_group(self.new_group_capacity(), None)
         };
         let gp = group.as_ptr();
-        let ptr = (*gp).element_ptr_mut(0);
-        f(&mut *(ptr as *mut MaybeUninit<T>));
+        let slot = Slot::new(group, 0);
+        let result = f(slot);
         (*gp).constructed = 1;
         (*gp).active_count = 1;
         self.len = 1;
         self.begin = Cursor::at(group, 0);
-        ptr
+        result
     }
 
-    unsafe fn insert_append_tail_with<F>(&mut self, f: F) -> *mut T
+    unsafe fn insert_append_tail_with<F, R>(&mut self, f: F) -> R
     where
-        F: FnOnce(&mut MaybeUninit<T>),
+        F: FnOnce(Slot<T, A>) -> R,
     {
-        let gp = self.tail.unwrap().as_ptr();
+        let group = self.tail.unwrap();
+        let gp = group.as_ptr();
         // All holes are filled before appending. Both counts therefore
         // advance from the same index, and only after initialization.
         let index = (*gp).constructed;
         debug_assert_eq!(index, (*gp).active_count);
-        let ptr = (*gp).element_ptr_mut(index);
-        f(&mut *(ptr as *mut MaybeUninit<T>));
+        let slot = Slot::new(group, index);
+        let result = f(slot);
         (*gp).constructed = index + 1;
         (*gp).active_count = index + 1;
         self.len += 1;
-        ptr
+        result
     }
 
-    unsafe fn insert_reuse_erased_with<F>(
+    unsafe fn insert_reuse_erased_with<F, R>(
         &mut self,
         f: F,
         erasure_group: NonNull<Group<T, A>>,
-    ) -> *mut T
+    ) -> R
     where
-        F: FnOnce(&mut MaybeUninit<T>),
+        F: FnOnce(Slot<T, A>) -> R,
     {
         // Access fields strictly through the raw `*mut Group` so we never hold
         // a Rust `&Group` / `&mut Group` borrow across nested helper calls that
@@ -1276,7 +1312,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let gp = erasure_group.as_ptr();
         let index = (*gp).free_list_head;
         debug_assert_ne!(index, Group::<T, A>::none_index());
-        let ptr = (*gp).element_ptr_mut(index);
+        let slot = Slot::new(erasure_group, index);
 
         let begin = self.begin;
         let update_begin = begin
@@ -1286,7 +1322,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         if free_list::consume_head_skipblock::<T, A>(erasure_group, index) {
             self.remove_from_erasures_list(erasure_group);
         }
-        f(&mut *(ptr as *mut MaybeUninit<T>));
+        let result = f(slot);
         (*gp).active_count += 1;
         self.len += 1;
 
@@ -1294,12 +1330,12 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             self.begin = Cursor::at(erasure_group, index as usize);
         }
 
-        ptr
+        result
     }
 
-    unsafe fn insert_new_group_with<F>(&mut self, f: F) -> *mut T
+    unsafe fn insert_new_group_with<F, R>(&mut self, f: F) -> R
     where
-        F: FnOnce(&mut MaybeUninit<T>),
+        F: FnOnce(Slot<T, A>) -> R,
     {
         let prev = self.tail;
         let cap = self.new_group_capacity();
@@ -1309,12 +1345,12 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             self.allocate_new_group(cap, prev)
         };
         let gp = group.as_ptr();
-        let ptr = (*gp).element_ptr_mut(0);
-        f(&mut *(ptr as *mut MaybeUninit<T>));
+        let slot = Slot::new(group, 0);
+        let result = f(slot);
         (*gp).constructed = 1;
         (*gp).active_count = 1;
         self.len += 1;
-        ptr
+        result
     }
 }
 
@@ -1584,13 +1620,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// # Safety
     ///
-    /// The slot must still be occupied in this hive's metadata, and its
-    /// value must be uninitialized, already dropped, or require no drop glue.
-    pub(crate) unsafe fn release_slot_without_drop(&mut self, ptr: NonNull<T>) {
-        let (group, index) = self
-            .find_occupied_slot(ptr.as_ptr())
-            .expect("element is not live");
-        self.finish_erase(group, index);
+    /// The slot must have remained occupied in this hive at its original
+    /// coordinates since reservation. The caller must have exclusive access
+    /// and the value must be uninitialized, already dropped, or need no drop glue.
+    pub(crate) unsafe fn release_slot_without_drop(&mut self, slot: &Slot<T, A>) {
+        self.finish_erase(slot.group, slot.index);
     }
 
     // Each pointer identifies a distinct live slot in traversal order.
@@ -2095,12 +2129,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 let count = (*gp).skipfield_at(index as usize);
                 if count == 1 {
                     let Some(value) = iter.next() else { return };
-                    self.insert_reuse_erased_with(
-                        |slot| {
-                            slot.write(value);
-                        },
-                        group,
-                    );
+                    self.insert_reuse_erased_with(|slot| slot.ptr.as_ptr().write(value), group);
                     continue;
                 }
                 let fill = BulkFill {

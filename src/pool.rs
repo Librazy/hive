@@ -25,6 +25,9 @@
 //! Pools are safe because:
 //! - Only insertion and metadata (`len`, `is_empty`, `capacity`) are exposed.
 //! - Each guard uniquely owns its element. Guards are not cloneable.
+//! - An occupied slot stays in its original group until release. Pools never
+//!   move live slots or transfer groups. This also holds during initialization
+//!   and destruction, when the slot is pending and hidden from the caller.
 //! - Dropping a guard erases its element. Forgetting a guard can leak it.
 //! - Pinned guards require storage that remains valid even if the guard and
 //!   pool are both forgotten.
@@ -33,10 +36,13 @@
 //! so no raw pointer management is exposed to the caller.
 
 use crate::allocator::{Allocator, Global};
+use crate::hive::Slot;
 use crate::{BlockCapacityLimits, Hive, InvalidBlockCapacityLimits};
 use core::cell::RefCell;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
+#[cfg(feature = "std")]
+use core::panic::{RefUnwindSafe, UnwindSafe};
 #[cfg(feature = "pin-init")]
 use core::pin::Pin;
 use core::ptr::NonNull;
@@ -63,11 +69,11 @@ impl<T, A: Allocator + Clone> PoolStorage<T, A> {
     }
 
     #[cfg(feature = "pin-init")]
-    fn reserve_slot(&mut self) -> NonNull<T> {
+    fn reserve_slot(&mut self) -> Slot<T, A> {
         // The backing hive is private and never exposes pending values.
-        let ptr = unsafe { self.hive.reserve_uninitialized_slot() };
+        let slot = unsafe { self.hive.reserve_uninitialized_slot() };
         self.pending += 1;
-        ptr
+        slot
     }
 
     #[cfg(feature = "pin-init")]
@@ -79,8 +85,8 @@ impl<T, A: Allocator + Clone> PoolStorage<T, A> {
         self.pending += 1;
     }
 
-    unsafe fn release_slot(&mut self, ptr: NonNull<T>) {
-        self.hive.release_slot_without_drop(ptr);
+    unsafe fn release_slot(&mut self, slot: &Slot<T, A>) {
+        self.hive.release_slot_without_drop(slot);
         self.pending -= 1;
     }
 }
@@ -146,6 +152,7 @@ pub struct Pool<T, A: Allocator + Clone = Global> {
 /// Provides `Deref`/`DerefMut` access to the underlying `T`. When the guard is
 /// dropped, the element is erased from the pool.
 ///
+/// Releasing the slot takes O(1) time plus the cost of dropping `T`.
 /// `Pooled` is tied to a single-threaded pool.
 ///
 /// # Panic safety
@@ -154,7 +161,7 @@ pub struct Pool<T, A: Allocator + Clone = Global> {
 /// the guard is being dropped, its slot is still removed during unwinding.
 pub struct Pooled<'a, T, A: Allocator + Clone = Global> {
     pool: &'a Pool<T, A>,
-    ptr: NonNull<T>,
+    slot: Slot<T, A>,
     _not_send_sync: PhantomData<&'a mut T>,
 }
 
@@ -232,16 +239,18 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
     /// assert!(pool.is_empty());
     /// ```
     pub fn insert(&self, value: T) -> Pooled<'_, T, A> {
+        // Keep value here so a reservation panic releases the borrow before T::drop.
         let mut storage = self.storage.borrow_mut();
-        let ptr = unsafe { storage.hive.reserve_uninitialized_slot() };
-        unsafe { ptr.as_ptr().write(value) };
-        self.guard(ptr)
+        // SAFETY: Initialize the fresh slot before releasing the borrow.
+        let slot = unsafe { storage.hive.reserve_uninitialized_slot() };
+        unsafe { slot.ptr.as_ptr().write(value) };
+        self.guard(slot)
     }
 
-    fn guard(&self, ptr: NonNull<T>) -> Pooled<'_, T, A> {
+    fn guard(&self, slot: Slot<T, A>) -> Pooled<'_, T, A> {
         Pooled {
             pool: self,
-            ptr,
+            slot,
             _not_send_sync: PhantomData,
         }
     }
@@ -298,14 +307,14 @@ impl<T, A: Allocator + Clone> Pool<T, A> {
         A: crate::allocator::StaticAllocator,
         I: pin_init::Init<T, E>,
     {
-        let ptr = self.storage.borrow_mut().reserve_slot();
-        if let Err(error) = unsafe { pin_init_slot(ptr, init) } {
-            unsafe { self.storage.borrow_mut().release_slot(ptr) };
+        let slot = self.storage.borrow_mut().reserve_slot();
+        if let Err(error) = unsafe { pin_init_slot(slot.ptr, init) } {
+            unsafe { self.storage.borrow_mut().release_slot(&slot) };
             return Err(error);
         }
         self.storage.borrow_mut().finish_insertion();
         // Moving the guard leaves the pointee in place until it is dropped.
-        Ok(unsafe { Pin::new_unchecked(self.guard(ptr)) })
+        Ok(unsafe { Pin::new_unchecked(self.guard(slot)) })
     }
 
     /// Returns the number of live objects in the pool.
@@ -338,7 +347,7 @@ impl<T, A: Allocator + Clone> Deref for Pooled<'_, T, A> {
     fn deref(&self) -> &Self::Target {
         // SAFETY: each `Pooled` guard is created from a fresh insertion and is
         // not cloneable, so it is the only safe owner of this element reference.
-        unsafe { self.ptr.as_ref() }
+        unsafe { self.slot.ptr.as_ref() }
     }
 }
 
@@ -346,7 +355,7 @@ impl<T, A: Allocator + Clone> DerefMut for Pooled<'_, T, A> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         // SAFETY: mutable access requires `&mut self`, and the guard uniquely
         // owns its element until drop.
-        unsafe { self.ptr.as_mut() }
+        unsafe { self.slot.ptr.as_mut() }
     }
 }
 
@@ -359,7 +368,7 @@ impl<T, A: Allocator + Clone> Drop for Pooled<'_, T, A> {
                     .storage
                     .borrow_mut()
                     .hive
-                    .release_slot_without_drop(self.ptr);
+                    .release_slot_without_drop(&self.slot);
             }
             return;
         }
@@ -367,8 +376,8 @@ impl<T, A: Allocator + Clone> Drop for Pooled<'_, T, A> {
         self.pool.storage.borrow_mut().begin_removal();
         // The guard owns this slot, and the pool borrow keeps it allocated.
         unsafe {
-            drop_slot(self.ptr, || {
-                self.pool.storage.borrow_mut().release_slot(self.ptr);
+            drop_slot(self.slot.ptr, || {
+                self.pool.storage.borrow_mut().release_slot(&self.slot);
             });
         }
     }
@@ -405,6 +414,9 @@ pub struct SyncPool<T, A: Allocator + Clone = Global> {
 /// from the pool (acquiring the mutex to do so). The guard implements `Send`
 /// when `T` and `A` are `Send`, and `Sync` when `T: Sync` and `A: Send`.
 ///
+/// Releasing the slot takes O(1) metadata work, excluding lock waits,
+/// dropping `T` and destroying the pool if this is its last owner.
+///
 /// # Panic safety
 ///
 /// Dropping a guard erases its element from the pool. If `T::drop` panics while
@@ -412,7 +424,7 @@ pub struct SyncPool<T, A: Allocator + Clone = Global> {
 #[cfg(feature = "std")]
 pub struct SyncPooled<T, A: Allocator + Clone = Global> {
     storage: Arc<Mutex<PoolStorage<T, A>>>,
-    ptr: NonNull<T>,
+    slot: Slot<T, A>,
     _owns_element: PhantomData<T>,
 }
 
@@ -495,16 +507,18 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
     /// assert_eq!(*guard, "hello");
     /// ```
     pub fn insert(&self, value: T) -> SyncPooled<T, A> {
+        // Keep value here so a reservation panic unlocks the pool before T::drop.
         let mut storage = lock_storage(&self.storage);
-        let ptr = unsafe { storage.hive.reserve_uninitialized_slot() };
-        unsafe { ptr.as_ptr().write(value) };
-        self.guard(ptr)
+        // SAFETY: Initialize the fresh slot before releasing the lock.
+        let slot = unsafe { storage.hive.reserve_uninitialized_slot() };
+        unsafe { slot.ptr.as_ptr().write(value) };
+        self.guard(slot)
     }
 
-    fn guard(&self, ptr: NonNull<T>) -> SyncPooled<T, A> {
+    fn guard(&self, slot: Slot<T, A>) -> SyncPooled<T, A> {
         SyncPooled {
             storage: self.storage.clone(),
-            ptr,
+            slot,
             _owns_element: PhantomData,
         }
     }
@@ -561,14 +575,14 @@ impl<T, A: Allocator + Clone> SyncPool<T, A> {
         A: crate::allocator::StaticAllocator,
         I: pin_init::Init<T, E>,
     {
-        let ptr = lock_storage(&self.storage).reserve_slot();
-        if let Err(error) = unsafe { pin_init_slot(ptr, init) } {
-            unsafe { lock_storage(&self.storage).release_slot(ptr) };
+        let slot = lock_storage(&self.storage).reserve_slot();
+        if let Err(error) = unsafe { pin_init_slot(slot.ptr, init) } {
+            unsafe { lock_storage(&self.storage).release_slot(&slot) };
             return Err(error);
         }
         lock_storage(&self.storage).finish_insertion();
         // Moving the guard leaves the pointee in place until it is dropped.
-        Ok(unsafe { Pin::new_unchecked(self.guard(ptr)) })
+        Ok(unsafe { Pin::new_unchecked(self.guard(slot)) })
     }
 
     /// Returns the number of live objects in the pool.
@@ -604,7 +618,7 @@ impl<T, A: Allocator + Clone> Deref for SyncPooled<T, A> {
         // SAFETY: `SyncPooled` is unique for its element and is not cloneable.
         // Pool operations may mutate metadata concurrently, but they do not move
         // active elements. Erasure happens only through this guard's `Drop`.
-        unsafe { self.ptr.as_ref() }
+        unsafe { self.slot.ptr.as_ref() }
     }
 }
 
@@ -613,7 +627,7 @@ impl<T, A: Allocator + Clone> DerefMut for SyncPooled<T, A> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         // SAFETY: mutable access requires `&mut self`, and no other safe handle
         // to this element can exist.
-        unsafe { self.ptr.as_mut() }
+        unsafe { self.slot.ptr.as_mut() }
     }
 }
 
@@ -625,7 +639,7 @@ impl<T, A: Allocator + Clone> Drop for SyncPooled<T, A> {
             unsafe {
                 lock_storage(&self.storage)
                     .hive
-                    .release_slot_without_drop(self.ptr);
+                    .release_slot_without_drop(&self.slot);
             }
             return;
         }
@@ -633,23 +647,34 @@ impl<T, A: Allocator + Clone> Drop for SyncPooled<T, A> {
         lock_storage(&self.storage).begin_removal();
         // The guard owns this slot and keeps the allocation alive via its Arc.
         unsafe {
-            drop_slot(self.ptr, || {
-                lock_storage(&self.storage).release_slot(self.ptr);
+            drop_slot(self.slot.ptr, || {
+                lock_storage(&self.storage).release_slot(&self.slot);
             });
         }
     }
 }
 
+// The guard keeps the storage alive. Only its owner can mutate the value,
+// and the group and index are used only under the storage lock.
 #[cfg(feature = "std")]
 unsafe impl<T: Send, A: Allocator + Clone + Send> Send for SyncPooled<T, A> {}
 
 #[cfg(feature = "std")]
 unsafe impl<T: Sync, A: Allocator + Clone + Send> Sync for SyncPooled<T, A> {}
 
+// The slot's group pointer is used only under the mutex. Preserve the bounds
+// of the element pointer and PhantomData<T> without exposing the allocator.
+#[cfg(feature = "std")]
+impl<T: RefUnwindSafe, A: Allocator + Clone> RefUnwindSafe for SyncPooled<T, A> {}
+
+#[cfg(feature = "std")]
+impl<T: RefUnwindSafe + UnwindSafe, A: Allocator + Clone> UnwindSafe for SyncPooled<T, A> {}
+
 #[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
     use crate::allocator::AllocError;
+    use crate::group::ADDRESS_CHECKS;
     use alloc::rc::Rc;
     use core::alloc::Layout;
     use core::cell::Cell;
@@ -720,5 +745,75 @@ mod tests {
         assert!(catch_unwind(AssertUnwindSafe(|| drop(pool.insert(value)))).is_err());
         assert!(released.get());
         assert!(pool.is_empty());
+    }
+
+    #[test]
+    fn pool_release_skips_lookup_across_group_and_slot_reuse() {
+        fn exercise<G: Deref<Target = u16>>(insert: impl Fn(u16) -> G) {
+            let mut guards = core::array::from_fn::<_, 12, _>(|i| Some(insert(i as u16)));
+            // Retire the middle group, then open a hole in each neighbor.
+            for i in [6, 4, 7, 5, 1, 10] {
+                drop(guards[i].take());
+            }
+            let replacements = (12..18).map(insert).collect::<std::vec::Vec<_>>();
+            for (i, guard) in guards.iter().enumerate() {
+                if let Some(guard) = guard {
+                    assert_eq!(**guard, i as u16);
+                }
+            }
+            assert!(replacements.iter().map(|g| **g).eq(12..18));
+            drop(guards);
+            drop(replacements);
+        }
+
+        let limits = BlockCapacityLimits::new(4, 4);
+        let pool = Pool::try_new(limits).unwrap();
+        let sync = SyncPool::try_new(limits).unwrap();
+        ADDRESS_CHECKS.set(0);
+        exercise(|v| pool.insert(v));
+        exercise(|v| sync.insert(v));
+        assert_eq!((pool.len(), pool.capacity()), (0, 12));
+        assert_eq!((sync.len(), sync.capacity()), (0, 12));
+        assert_eq!(ADDRESS_CHECKS.get(), 0);
+    }
+
+    #[test]
+    fn pool_release_with_drop_glue_skips_lookup() {
+        use alloc::boxed::Box;
+
+        let pool = Pool::new();
+        let sync = SyncPool::new();
+        ADDRESS_CHECKS.set(0);
+        drop(pool.insert(Box::new(1)));
+        drop(sync.insert(Box::new(2)));
+        assert_eq!(ADDRESS_CHECKS.get(), 0);
+    }
+
+    #[cfg(feature = "pin-init")]
+    #[test]
+    fn pool_pin_init_rollback_and_release_skip_lookup() {
+        use pin_init::{init_from_closure, InitResult, PinUninit};
+
+        fn fail() -> impl pin_init::Init<u32, ()> {
+            init_from_closure(|slot: PinUninit<'_, u32>| -> InitResult<'_, u32, ()> {
+                Err(slot.init_err(()))
+            })
+        }
+
+        let pool = Pool::new();
+        let sync = SyncPool::new();
+        ADDRESS_CHECKS.set(0);
+        assert!(pool.insert_pin_init(fail()).is_err());
+        assert!(sync.insert_pin_init(fail()).is_err());
+        drop(
+            pool.insert_pin_init::<_, core::convert::Infallible>(1)
+                .unwrap(),
+        );
+        drop(
+            sync.insert_pin_init::<_, core::convert::Infallible>(2)
+                .unwrap(),
+        );
+        assert!(pool.is_empty() && sync.is_empty());
+        assert_eq!(ADDRESS_CHECKS.get(), 0);
     }
 }
