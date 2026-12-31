@@ -352,6 +352,18 @@ impl<T, A: Allocator + Clone> DerefMut for Pooled<'_, T, A> {
 
 impl<T, A: Allocator + Clone> Drop for Pooled<'_, T, A> {
     fn drop(&mut self) {
+        if !core::mem::needs_drop::<T>() {
+            // SAFETY: The guard owns the occupied slot and T has no drop glue.
+            unsafe {
+                self.pool
+                    .storage
+                    .borrow_mut()
+                    .hive
+                    .release_slot_without_drop(self.ptr);
+            }
+            return;
+        }
+
         self.pool.storage.borrow_mut().begin_removal();
         // The guard owns this slot, and the pool borrow keeps it allocated.
         unsafe {
