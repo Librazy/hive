@@ -1620,6 +1620,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// The slot must have remained occupied in this hive at its original
     /// coordinates since reservation. The caller must have exclusive access
     /// and the value must be uninitialized, already dropped, or need no drop glue.
+    #[inline]
     pub(crate) unsafe fn release_slot_without_drop(&mut self, slot: &Slot<T, A>) {
         let index = Self::selected_index(slot.group, slot.ptr.as_ptr());
         self.finish_erase(slot.group, index);

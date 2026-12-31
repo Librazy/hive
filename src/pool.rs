@@ -85,6 +85,7 @@ impl<T, A: Allocator + Clone> PoolStorage<T, A> {
         self.pending += 1;
     }
 
+    #[inline]
     unsafe fn release_slot(&mut self, slot: &Slot<T, A>) {
         self.hive.release_slot_without_drop(slot);
         self.pending -= 1;
