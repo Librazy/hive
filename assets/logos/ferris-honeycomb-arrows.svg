@@ -4,8 +4,9 @@
   <!-- Each cell is 100 units wide. Adjacent rows are offset by half a cell. -->
   <defs>
     <polygon id="cell" points="0,-57.735 50,-28.8675 50,28.8675 0,57.735 -50,28.8675 -50,-28.8675"/>
-    <g id="rightleftarrows" fill="#ff6917" stroke="#ce4116" stroke-width="4" stroke-linejoin="round">
-      <path id="arrow" d="M-110 -51H40V-77.4145L110 -37 40 3.4145V-23H-110Z"/>
+    <g id="rightleftarrows" fill="#ff9123" stroke="#ce4116" stroke-width="4" stroke-linejoin="round">
+      <path id="arrow" d="M-110 -37L-101.9171 -51H43.3013L49.65215 -62H78.51965L92.9534 -37
+                          78.51965 -12H49.65215L43.3013 -23H-101.9171Z"/>
       <use xlink:href="#arrow" transform="rotate(180)"/>
     </g>
   </defs>
