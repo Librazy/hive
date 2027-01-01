@@ -7,11 +7,11 @@
     .mono { font-family: Consolas, "Liberation Mono", monospace }
   </style>
   <pattern id="vacant" width="10" height="10" patternUnits="userSpaceOnUse">
-    <rect width="10" height="10" fill="#FFF0D5"/>
-    <path d="M-1 1L1 -1M0 10L10 0M9 11L11 9" stroke="#F2CB8F" stroke-width="1.6"/>
+    <rect width="10" height="10" fill="#FFF3C9"/>
+    <path d="M-1 1L1 -1M0 10L10 0M9 11L11 9" stroke="#F4D37C" stroke-width="1.6"/>
   </pattern>
 </defs>
-<rect x="0" y="0" width="1200" height="760" rx="0" fill="#FAFCFD" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1200" height="760" rx="0" fill="#FFFBF7" stroke="none" stroke-width="1.5"/>
 <g id="header">
 <!-- assets/logos/ferris-honeycomb-compact.svg -->
 <g transform="translate(60 40) scale(2 1.1547) translate(0 -9)">
@@ -22,236 +22,236 @@
   <path d="M-1 15l1 1 1-1" stroke="#2c1822" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.05" fill="none"/>
   <path fill="#fff" d="M-2.25 10.8l.4.4V12l-.4.4-.4-.4v-.8ZM2.25 10.8l.4.4V12l-.4.4-.4-.4v-.8Z"/>
 </g>
-<text xml:space="preserve" class="mono" x="88" y="47" font-size="19" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="1.1">HIVE</text>
-<path d="M151 31 L151 49" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-<text xml:space="preserve" class="mono" x="171" y="47" font-size="17" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="1.1">USE CASES</text>
-<text xml:space="preserve" class="sans" x="40" y="101" font-size="44" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">When is Hive a good fit?</text>
-<text xml:space="preserve" class="sans" x="41" y="139" font-size="22" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Use Hive when you scan live objects often and need stable addresses as objects come and go.</text>
-<path d="M40 165 L1160 165" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="88" y="47" font-size="19" font-weight="700" fill="#2C1822" text-anchor="start" letter-spacing="1.1">HIVE</text>
+<path d="M151 31 L151 49" fill="none" stroke="#E0CEC3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="171" y="47" font-size="17" font-weight="700" fill="#8A3208" text-anchor="start" letter-spacing="1.1">USE CASES</text>
+<text xml:space="preserve" class="sans" x="40" y="101" font-size="44" font-weight="700" fill="#2C1822" text-anchor="start" letter-spacing="0">When is Hive a good fit?</text>
+<text xml:space="preserve" class="sans" x="41" y="139" font-size="22" font-weight="400" fill="#543A36" text-anchor="start" letter-spacing="0">Use Hive when you scan live objects often and need stable addresses as objects come and go.</text>
+<path d="M40 165 L1160 165" fill="none" stroke="#E0CEC3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <g id="simulation">
-<text xml:space="preserve" class="mono" x="40" y="201" font-size="17" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="1.1">PARTICLE POOL</text>
-<text xml:space="preserve" class="mono" x="1160" y="201" font-size="20" font-weight="700" fill="#10283D" text-anchor="end" letter-spacing="0">Hive&lt;Particle&gt;</text>
-<rect x="40" y="218" width="1120" height="128" rx="12" fill="#10283D" stroke="none" stroke-width="1.5"/>
-<circle cx="64" cy="260" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="194" cy="234" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="302" cy="304" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="387" cy="270" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="467" cy="240" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="548" cy="301" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="682" cy="242" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="706" cy="315" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="835" cy="289" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="914" cy="265" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="1036" cy="241" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="1128" cy="305" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="366" cy="324" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="786" cy="256" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<circle cx="221" cy="319" r="1.7" fill="#8FA9BA" opacity="0.6"/>
-<path d="M134 243 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#6891AC" stroke="#6891AC" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M305 271 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#6891AC" stroke="#6891AC" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M417 305 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#6891AC" stroke="#6891AC" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M620 250 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#6891AC" stroke="#6891AC" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M796 296 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#6891AC" stroke="#6891AC" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M992 295 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#6891AC" stroke="#6891AC" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1104 246 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#6891AC" stroke="#6891AC" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="87" cy="329" r="1.42" fill="#7DE3CC" opacity="0.08"/>
-<circle cx="91" cy="324" r="1.96" fill="#7DE3CC" opacity="0.16"/>
-<circle cx="95" cy="319" r="2.5" fill="#7DE3CC" opacity="0.23"/>
-<circle cx="99" cy="314" r="3.04" fill="#7DE3CC" opacity="0.3"/>
-<circle cx="103" cy="309" r="3.58" fill="#7DE3CC" opacity="0.38"/>
-<circle cx="107" cy="304" r="4.12" fill="#7DE3CC" opacity="0.45"/>
-<circle cx="111" cy="299" r="4.66" fill="#7DE3CC" opacity="0.53"/>
-<circle cx="115" cy="294" r="17" fill="#7DE3CC" opacity="0.11"/>
-<circle cx="115" cy="294" r="11" fill="#7DE3CC" opacity="0.17"/>
-<circle cx="115" cy="294" r="7" fill="#7DE3CC" opacity="1"/>
+<text xml:space="preserve" class="mono" x="40" y="201" font-size="17" font-weight="700" fill="#8A3208" text-anchor="start" letter-spacing="1.1">PARTICLE POOL</text>
+<text xml:space="preserve" class="mono" x="1160" y="201" font-size="20" font-weight="700" fill="#2C1822" text-anchor="end" letter-spacing="0">Hive&lt;Particle&gt;</text>
+<rect x="40" y="218" width="1120" height="128" rx="12" fill="#2C1822" stroke="none" stroke-width="1.5"/>
+<circle cx="64" cy="260" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="194" cy="234" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="302" cy="304" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="387" cy="270" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="467" cy="240" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="548" cy="301" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="682" cy="242" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="706" cy="315" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="835" cy="289" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="914" cy="265" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="1036" cy="241" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="1128" cy="305" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="366" cy="324" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="786" cy="256" r="1.7" fill="#AC9085" opacity="0.6"/>
+<circle cx="221" cy="319" r="1.7" fill="#AC9085" opacity="0.6"/>
+<path d="M134 243 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#B18573" stroke="#B18573" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M305 271 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#B18573" stroke="#B18573" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M417 305 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#B18573" stroke="#B18573" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M620 250 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#B18573" stroke="#B18573" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M796 296 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#B18573" stroke="#B18573" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M992 295 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#B18573" stroke="#B18573" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1104 246 l1.0 3.0 l3.0 1.0 l-3.0 1.0 l-1.0 3.0 l-1.0 -3.0 l-3.0 -1.0 l3.0 -1.0 Z" fill="#B18573" stroke="#B18573" stroke-width="0" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="87" cy="329" r="1.42" fill="#FF9123" opacity="0.08"/>
+<circle cx="91" cy="324" r="1.96" fill="#FF9123" opacity="0.16"/>
+<circle cx="95" cy="319" r="2.5" fill="#FF9123" opacity="0.23"/>
+<circle cx="99" cy="314" r="3.04" fill="#FF9123" opacity="0.3"/>
+<circle cx="103" cy="309" r="3.58" fill="#FF9123" opacity="0.38"/>
+<circle cx="107" cy="304" r="4.12" fill="#FF9123" opacity="0.45"/>
+<circle cx="111" cy="299" r="4.66" fill="#FF9123" opacity="0.53"/>
+<circle cx="115" cy="294" r="17" fill="#FF9123" opacity="0.11"/>
+<circle cx="115" cy="294" r="11" fill="#FF9123" opacity="0.17"/>
+<circle cx="115" cy="294" r="7" fill="#FF9123" opacity="1"/>
 <circle cx="115" cy="294" r="3" fill="#FFFFFF" opacity="1"/>
-<text xml:space="preserve" class="mono" x="135" y="284" font-size="20" font-weight="700" fill="#7DE3CC" text-anchor="middle" letter-spacing="0">A</text>
-<circle cx="177" cy="285" r="1.42" fill="#FFC16D" opacity="0.08"/>
-<circle cx="183" cy="282" r="1.96" fill="#FFC16D" opacity="0.16"/>
-<circle cx="189" cy="279" r="2.5" fill="#FFC16D" opacity="0.23"/>
-<circle cx="195" cy="276" r="3.04" fill="#FFC16D" opacity="0.3"/>
-<circle cx="201" cy="273" r="3.58" fill="#FFC16D" opacity="0.38"/>
-<circle cx="207" cy="270" r="4.12" fill="#FFC16D" opacity="0.45"/>
-<circle cx="213" cy="267" r="4.66" fill="#FFC16D" opacity="0.53"/>
-<circle cx="219" cy="264" r="17" fill="#FFC16D" opacity="0.11"/>
-<circle cx="219" cy="264" r="11" fill="#FFC16D" opacity="0.17"/>
-<circle cx="219" cy="264" r="7" fill="#FFC16D" opacity="1"/>
+<text xml:space="preserve" class="mono" x="135" y="284" font-size="20" font-weight="700" fill="#FF9123" text-anchor="middle" letter-spacing="0">A</text>
+<circle cx="177" cy="285" r="1.42" fill="#FFE079" opacity="0.08"/>
+<circle cx="183" cy="282" r="1.96" fill="#FFE079" opacity="0.16"/>
+<circle cx="189" cy="279" r="2.5" fill="#FFE079" opacity="0.23"/>
+<circle cx="195" cy="276" r="3.04" fill="#FFE079" opacity="0.3"/>
+<circle cx="201" cy="273" r="3.58" fill="#FFE079" opacity="0.38"/>
+<circle cx="207" cy="270" r="4.12" fill="#FFE079" opacity="0.45"/>
+<circle cx="213" cy="267" r="4.66" fill="#FFE079" opacity="0.53"/>
+<circle cx="219" cy="264" r="17" fill="#FFE079" opacity="0.11"/>
+<circle cx="219" cy="264" r="11" fill="#FFE079" opacity="0.17"/>
+<circle cx="219" cy="264" r="7" fill="#FFE079" opacity="1"/>
 <circle cx="219" cy="264" r="3" fill="#FFFFFF" opacity="1"/>
-<text xml:space="preserve" class="mono" x="239" y="254" font-size="20" font-weight="700" fill="#FFC16D" text-anchor="middle" letter-spacing="0">B</text>
-<circle cx="293" cy="274" r="1.42" fill="#7DE3CC" opacity="0.08"/>
-<circle cx="298" cy="278" r="1.96" fill="#7DE3CC" opacity="0.16"/>
-<circle cx="303" cy="282" r="2.5" fill="#7DE3CC" opacity="0.23"/>
-<circle cx="308" cy="286" r="3.04" fill="#7DE3CC" opacity="0.3"/>
-<circle cx="313" cy="290" r="3.58" fill="#7DE3CC" opacity="0.38"/>
-<circle cx="318" cy="294" r="4.12" fill="#7DE3CC" opacity="0.45"/>
-<circle cx="323" cy="298" r="4.66" fill="#7DE3CC" opacity="0.53"/>
-<circle cx="328" cy="302" r="17" fill="#7DE3CC" opacity="0.11"/>
-<circle cx="328" cy="302" r="11" fill="#7DE3CC" opacity="0.17"/>
-<circle cx="328" cy="302" r="7" fill="#7DE3CC" opacity="1"/>
+<text xml:space="preserve" class="mono" x="239" y="254" font-size="20" font-weight="700" fill="#FFE079" text-anchor="middle" letter-spacing="0">B</text>
+<circle cx="293" cy="274" r="1.42" fill="#FF9123" opacity="0.08"/>
+<circle cx="298" cy="278" r="1.96" fill="#FF9123" opacity="0.16"/>
+<circle cx="303" cy="282" r="2.5" fill="#FF9123" opacity="0.23"/>
+<circle cx="308" cy="286" r="3.04" fill="#FF9123" opacity="0.3"/>
+<circle cx="313" cy="290" r="3.58" fill="#FF9123" opacity="0.38"/>
+<circle cx="318" cy="294" r="4.12" fill="#FF9123" opacity="0.45"/>
+<circle cx="323" cy="298" r="4.66" fill="#FF9123" opacity="0.53"/>
+<circle cx="328" cy="302" r="17" fill="#FF9123" opacity="0.11"/>
+<circle cx="328" cy="302" r="11" fill="#FF9123" opacity="0.17"/>
+<circle cx="328" cy="302" r="7" fill="#FF9123" opacity="1"/>
 <circle cx="328" cy="302" r="3" fill="#FFFFFF" opacity="1"/>
-<text xml:space="preserve" class="mono" x="348" y="292" font-size="20" font-weight="700" fill="#7DE3CC" text-anchor="middle" letter-spacing="0">C</text>
-<circle cx="457" cy="309" r="1.42" fill="#FFC16D" opacity="0.08"/>
-<circle cx="462" cy="304" r="1.96" fill="#FFC16D" opacity="0.16"/>
-<circle cx="467" cy="299" r="2.5" fill="#FFC16D" opacity="0.23"/>
-<circle cx="472" cy="294" r="3.04" fill="#FFC16D" opacity="0.3"/>
-<circle cx="477" cy="289" r="3.58" fill="#FFC16D" opacity="0.38"/>
-<circle cx="482" cy="284" r="4.12" fill="#FFC16D" opacity="0.45"/>
-<circle cx="487" cy="279" r="4.66" fill="#FFC16D" opacity="0.53"/>
-<circle cx="492" cy="274" r="17" fill="#FFC16D" opacity="0.11"/>
-<circle cx="492" cy="274" r="11" fill="#FFC16D" opacity="0.17"/>
-<circle cx="492" cy="274" r="7" fill="#FFC16D" opacity="1"/>
+<text xml:space="preserve" class="mono" x="348" y="292" font-size="20" font-weight="700" fill="#FF9123" text-anchor="middle" letter-spacing="0">C</text>
+<circle cx="457" cy="309" r="1.42" fill="#FFE079" opacity="0.08"/>
+<circle cx="462" cy="304" r="1.96" fill="#FFE079" opacity="0.16"/>
+<circle cx="467" cy="299" r="2.5" fill="#FFE079" opacity="0.23"/>
+<circle cx="472" cy="294" r="3.04" fill="#FFE079" opacity="0.3"/>
+<circle cx="477" cy="289" r="3.58" fill="#FFE079" opacity="0.38"/>
+<circle cx="482" cy="284" r="4.12" fill="#FFE079" opacity="0.45"/>
+<circle cx="487" cy="279" r="4.66" fill="#FFE079" opacity="0.53"/>
+<circle cx="492" cy="274" r="17" fill="#FFE079" opacity="0.11"/>
+<circle cx="492" cy="274" r="11" fill="#FFE079" opacity="0.17"/>
+<circle cx="492" cy="274" r="7" fill="#FFE079" opacity="1"/>
 <circle cx="492" cy="274" r="3" fill="#FFFFFF" opacity="1"/>
-<text xml:space="preserve" class="mono" x="512" y="264" font-size="20" font-weight="700" fill="#FFC16D" text-anchor="middle" letter-spacing="0">D</text>
-<circle cx="545" cy="288" r="1.42" fill="#FFC16D" opacity="0.08"/>
-<circle cx="551" cy="291" r="1.96" fill="#FFC16D" opacity="0.16"/>
-<circle cx="557" cy="294" r="2.5" fill="#FFC16D" opacity="0.23"/>
-<circle cx="563" cy="297" r="3.04" fill="#FFC16D" opacity="0.3"/>
-<circle cx="569" cy="300" r="3.58" fill="#FFC16D" opacity="0.38"/>
-<circle cx="575" cy="303" r="4.12" fill="#FFC16D" opacity="0.45"/>
-<circle cx="581" cy="306" r="4.66" fill="#FFC16D" opacity="0.53"/>
-<circle cx="587" cy="309" r="17" fill="#FFC16D" opacity="0.11"/>
-<circle cx="587" cy="309" r="11" fill="#FFC16D" opacity="0.17"/>
-<circle cx="587" cy="309" r="7" fill="#FFC16D" opacity="1"/>
+<text xml:space="preserve" class="mono" x="512" y="264" font-size="20" font-weight="700" fill="#FFE079" text-anchor="middle" letter-spacing="0">D</text>
+<circle cx="545" cy="288" r="1.42" fill="#FFE079" opacity="0.08"/>
+<circle cx="551" cy="291" r="1.96" fill="#FFE079" opacity="0.16"/>
+<circle cx="557" cy="294" r="2.5" fill="#FFE079" opacity="0.23"/>
+<circle cx="563" cy="297" r="3.04" fill="#FFE079" opacity="0.3"/>
+<circle cx="569" cy="300" r="3.58" fill="#FFE079" opacity="0.38"/>
+<circle cx="575" cy="303" r="4.12" fill="#FFE079" opacity="0.45"/>
+<circle cx="581" cy="306" r="4.66" fill="#FFE079" opacity="0.53"/>
+<circle cx="587" cy="309" r="17" fill="#FFE079" opacity="0.11"/>
+<circle cx="587" cy="309" r="11" fill="#FFE079" opacity="0.17"/>
+<circle cx="587" cy="309" r="7" fill="#FFE079" opacity="1"/>
 <circle cx="587" cy="309" r="3" fill="#FFFFFF" opacity="1"/>
-<text xml:space="preserve" class="mono" x="607" y="299" font-size="20" font-weight="700" fill="#FFC16D" text-anchor="middle" letter-spacing="0">E</text>
-<circle cx="666" cy="292" r="1.42" fill="#FFC16D" opacity="0.08"/>
-<circle cx="671" cy="288" r="1.96" fill="#FFC16D" opacity="0.16"/>
-<circle cx="676" cy="284" r="2.5" fill="#FFC16D" opacity="0.23"/>
-<circle cx="681" cy="280" r="3.04" fill="#FFC16D" opacity="0.3"/>
-<circle cx="686" cy="276" r="3.58" fill="#FFC16D" opacity="0.38"/>
-<circle cx="691" cy="272" r="4.12" fill="#FFC16D" opacity="0.45"/>
-<circle cx="696" cy="268" r="4.66" fill="#FFC16D" opacity="0.53"/>
-<circle cx="701" cy="264" r="17" fill="#FFC16D" opacity="0.11"/>
-<circle cx="701" cy="264" r="11" fill="#FFC16D" opacity="0.17"/>
-<circle cx="701" cy="264" r="7" fill="#FFC16D" opacity="1"/>
+<text xml:space="preserve" class="mono" x="607" y="299" font-size="20" font-weight="700" fill="#FFE079" text-anchor="middle" letter-spacing="0">E</text>
+<circle cx="666" cy="292" r="1.42" fill="#FFE079" opacity="0.08"/>
+<circle cx="671" cy="288" r="1.96" fill="#FFE079" opacity="0.16"/>
+<circle cx="676" cy="284" r="2.5" fill="#FFE079" opacity="0.23"/>
+<circle cx="681" cy="280" r="3.04" fill="#FFE079" opacity="0.3"/>
+<circle cx="686" cy="276" r="3.58" fill="#FFE079" opacity="0.38"/>
+<circle cx="691" cy="272" r="4.12" fill="#FFE079" opacity="0.45"/>
+<circle cx="696" cy="268" r="4.66" fill="#FFE079" opacity="0.53"/>
+<circle cx="701" cy="264" r="17" fill="#FFE079" opacity="0.11"/>
+<circle cx="701" cy="264" r="11" fill="#FFE079" opacity="0.17"/>
+<circle cx="701" cy="264" r="7" fill="#FFE079" opacity="1"/>
 <circle cx="701" cy="264" r="3" fill="#FFFFFF" opacity="1"/>
-<text xml:space="preserve" class="mono" x="721" y="254" font-size="20" font-weight="700" fill="#FFC16D" text-anchor="middle" letter-spacing="0">F</text>
-<circle cx="829" cy="306" r="1.42" fill="#7DE3CC" opacity="0.08"/>
-<circle cx="835" cy="304" r="1.96" fill="#7DE3CC" opacity="0.16"/>
-<circle cx="841" cy="302" r="2.5" fill="#7DE3CC" opacity="0.23"/>
-<circle cx="847" cy="300" r="3.04" fill="#7DE3CC" opacity="0.3"/>
-<circle cx="853" cy="298" r="3.58" fill="#7DE3CC" opacity="0.38"/>
-<circle cx="859" cy="296" r="4.12" fill="#7DE3CC" opacity="0.45"/>
-<circle cx="865" cy="294" r="4.66" fill="#7DE3CC" opacity="0.53"/>
-<circle cx="871" cy="292" r="17" fill="#7DE3CC" opacity="0.11"/>
-<circle cx="871" cy="292" r="11" fill="#7DE3CC" opacity="0.17"/>
-<circle cx="871" cy="292" r="7" fill="#7DE3CC" opacity="1"/>
+<text xml:space="preserve" class="mono" x="721" y="254" font-size="20" font-weight="700" fill="#FFE079" text-anchor="middle" letter-spacing="0">F</text>
+<circle cx="829" cy="306" r="1.42" fill="#FF9123" opacity="0.08"/>
+<circle cx="835" cy="304" r="1.96" fill="#FF9123" opacity="0.16"/>
+<circle cx="841" cy="302" r="2.5" fill="#FF9123" opacity="0.23"/>
+<circle cx="847" cy="300" r="3.04" fill="#FF9123" opacity="0.3"/>
+<circle cx="853" cy="298" r="3.58" fill="#FF9123" opacity="0.38"/>
+<circle cx="859" cy="296" r="4.12" fill="#FF9123" opacity="0.45"/>
+<circle cx="865" cy="294" r="4.66" fill="#FF9123" opacity="0.53"/>
+<circle cx="871" cy="292" r="17" fill="#FF9123" opacity="0.11"/>
+<circle cx="871" cy="292" r="11" fill="#FF9123" opacity="0.17"/>
+<circle cx="871" cy="292" r="7" fill="#FF9123" opacity="1"/>
 <circle cx="871" cy="292" r="3" fill="#FFFFFF" opacity="1"/>
-<text xml:space="preserve" class="mono" x="891" y="282" font-size="20" font-weight="700" fill="#7DE3CC" text-anchor="middle" letter-spacing="0">G</text>
-<circle cx="933" cy="297" r="1.42" fill="#7DE3CC" opacity="0.08"/>
-<circle cx="937" cy="292" r="1.96" fill="#7DE3CC" opacity="0.16"/>
-<circle cx="941" cy="287" r="2.5" fill="#7DE3CC" opacity="0.23"/>
-<circle cx="945" cy="282" r="3.04" fill="#7DE3CC" opacity="0.3"/>
-<circle cx="949" cy="277" r="3.58" fill="#7DE3CC" opacity="0.38"/>
-<circle cx="953" cy="272" r="4.12" fill="#7DE3CC" opacity="0.45"/>
-<circle cx="957" cy="267" r="4.66" fill="#7DE3CC" opacity="0.53"/>
-<circle cx="961" cy="262" r="17" fill="#7DE3CC" opacity="0.11"/>
-<circle cx="961" cy="262" r="11" fill="#7DE3CC" opacity="0.17"/>
-<circle cx="961" cy="262" r="7" fill="#7DE3CC" opacity="1"/>
+<text xml:space="preserve" class="mono" x="891" y="282" font-size="20" font-weight="700" fill="#FF9123" text-anchor="middle" letter-spacing="0">G</text>
+<circle cx="933" cy="297" r="1.42" fill="#FF9123" opacity="0.08"/>
+<circle cx="937" cy="292" r="1.96" fill="#FF9123" opacity="0.16"/>
+<circle cx="941" cy="287" r="2.5" fill="#FF9123" opacity="0.23"/>
+<circle cx="945" cy="282" r="3.04" fill="#FF9123" opacity="0.3"/>
+<circle cx="949" cy="277" r="3.58" fill="#FF9123" opacity="0.38"/>
+<circle cx="953" cy="272" r="4.12" fill="#FF9123" opacity="0.45"/>
+<circle cx="957" cy="267" r="4.66" fill="#FF9123" opacity="0.53"/>
+<circle cx="961" cy="262" r="17" fill="#FF9123" opacity="0.11"/>
+<circle cx="961" cy="262" r="11" fill="#FF9123" opacity="0.17"/>
+<circle cx="961" cy="262" r="7" fill="#FF9123" opacity="1"/>
 <circle cx="961" cy="262" r="3" fill="#FFFFFF" opacity="1"/>
-<text xml:space="preserve" class="mono" x="981" y="252" font-size="20" font-weight="700" fill="#7DE3CC" text-anchor="middle" letter-spacing="0">H</text>
-<circle cx="1040" cy="269" r="1.42" fill="#7DE3CC" opacity="0.08"/>
-<circle cx="1046" cy="273" r="1.96" fill="#7DE3CC" opacity="0.16"/>
-<circle cx="1052" cy="277" r="2.5" fill="#7DE3CC" opacity="0.23"/>
-<circle cx="1058" cy="281" r="3.04" fill="#7DE3CC" opacity="0.3"/>
-<circle cx="1064" cy="285" r="3.58" fill="#7DE3CC" opacity="0.38"/>
-<circle cx="1070" cy="289" r="4.12" fill="#7DE3CC" opacity="0.45"/>
-<circle cx="1076" cy="293" r="4.66" fill="#7DE3CC" opacity="0.53"/>
-<circle cx="1082" cy="297" r="17" fill="#7DE3CC" opacity="0.11"/>
-<circle cx="1082" cy="297" r="11" fill="#7DE3CC" opacity="0.17"/>
-<circle cx="1082" cy="297" r="7" fill="#7DE3CC" opacity="1"/>
+<text xml:space="preserve" class="mono" x="981" y="252" font-size="20" font-weight="700" fill="#FF9123" text-anchor="middle" letter-spacing="0">H</text>
+<circle cx="1040" cy="269" r="1.42" fill="#FF9123" opacity="0.08"/>
+<circle cx="1046" cy="273" r="1.96" fill="#FF9123" opacity="0.16"/>
+<circle cx="1052" cy="277" r="2.5" fill="#FF9123" opacity="0.23"/>
+<circle cx="1058" cy="281" r="3.04" fill="#FF9123" opacity="0.3"/>
+<circle cx="1064" cy="285" r="3.58" fill="#FF9123" opacity="0.38"/>
+<circle cx="1070" cy="289" r="4.12" fill="#FF9123" opacity="0.45"/>
+<circle cx="1076" cy="293" r="4.66" fill="#FF9123" opacity="0.53"/>
+<circle cx="1082" cy="297" r="17" fill="#FF9123" opacity="0.11"/>
+<circle cx="1082" cy="297" r="11" fill="#FF9123" opacity="0.17"/>
+<circle cx="1082" cy="297" r="7" fill="#FF9123" opacity="1"/>
 <circle cx="1082" cy="297" r="3" fill="#FFFFFF" opacity="1"/>
-<text xml:space="preserve" class="mono" x="1102" y="287" font-size="20" font-weight="700" fill="#7DE3CC" text-anchor="middle" letter-spacing="0">I</text>
+<text xml:space="preserve" class="mono" x="1102" y="287" font-size="20" font-weight="700" fill="#FF9123" text-anchor="middle" letter-spacing="0">I</text>
 </g>
 <g id="before">
-<rect x="40" y="366" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#C8D5DD" stroke-width="2"/>
-<text xml:space="preserve" class="mono" x="80" y="411" font-size="22" font-weight="700" fill="#10283D" text-anchor="middle" letter-spacing="0">G0</text>
-<rect x="116" y="378" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="148.5" y="411.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">A</text>
-<rect x="187" y="378" width="65" height="50" rx="5" fill="#FFF0D5" stroke="#EDAC57" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="219.5" y="411" font-size="24" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">B</text>
-<rect x="258" y="378" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="290.5" y="411.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">C</text>
-<rect x="450" y="366" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#EDAC57" stroke-width="2"/>
-<text xml:space="preserve" class="mono" x="490" y="411" font-size="22" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">G1</text>
-<rect x="526" y="378" width="65" height="50" rx="5" fill="#FFF0D5" stroke="#EDAC57" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="558.5" y="411" font-size="24" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">D</text>
-<rect x="597" y="378" width="65" height="50" rx="5" fill="#FFF0D5" stroke="#EDAC57" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="629.5" y="411" font-size="24" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">E</text>
-<rect x="668" y="378" width="65" height="50" rx="5" fill="#FFF0D5" stroke="#EDAC57" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="700.5" y="411" font-size="24" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">F</text>
-<rect x="860" y="366" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#C8D5DD" stroke-width="2"/>
-<text xml:space="preserve" class="mono" x="900" y="411" font-size="22" font-weight="700" fill="#10283D" text-anchor="middle" letter-spacing="0">G2</text>
-<rect x="936" y="378" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="968.5" y="411.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G</text>
-<rect x="1007" y="378" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="1039.5" y="411.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">H</text>
-<rect x="1078" y="378" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="1110.5" y="411.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">I</text>
-<path d="M353 398 L437 398" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M437 398 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M437 408 L353 408" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M353 408 l9.0 5.13 l-0.0 -10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M763 398 L847 398" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M847 398 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M847 408 L763 408" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M763 408 l9.0 5.13 l-0.0 -10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="40" y="366" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#E0CEC3" stroke-width="2"/>
+<text xml:space="preserve" class="mono" x="80" y="411" font-size="22" font-weight="700" fill="#2C1822" text-anchor="middle" letter-spacing="0">G0</text>
+<rect x="116" y="378" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="148.5" y="411.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">A</text>
+<rect x="187" y="378" width="65" height="50" rx="5" fill="#FFF3C9" stroke="#D9951B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="219.5" y="411" font-size="24" font-weight="700" fill="#784700" text-anchor="middle" letter-spacing="0">B</text>
+<rect x="258" y="378" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="290.5" y="411.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">C</text>
+<rect x="450" y="366" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#D9951B" stroke-width="2"/>
+<text xml:space="preserve" class="mono" x="490" y="411" font-size="22" font-weight="700" fill="#784700" text-anchor="middle" letter-spacing="0">G1</text>
+<rect x="526" y="378" width="65" height="50" rx="5" fill="#FFF3C9" stroke="#D9951B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="558.5" y="411" font-size="24" font-weight="700" fill="#784700" text-anchor="middle" letter-spacing="0">D</text>
+<rect x="597" y="378" width="65" height="50" rx="5" fill="#FFF3C9" stroke="#D9951B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="629.5" y="411" font-size="24" font-weight="700" fill="#784700" text-anchor="middle" letter-spacing="0">E</text>
+<rect x="668" y="378" width="65" height="50" rx="5" fill="#FFF3C9" stroke="#D9951B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="700.5" y="411" font-size="24" font-weight="700" fill="#784700" text-anchor="middle" letter-spacing="0">F</text>
+<rect x="860" y="366" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#E0CEC3" stroke-width="2"/>
+<text xml:space="preserve" class="mono" x="900" y="411" font-size="22" font-weight="700" fill="#2C1822" text-anchor="middle" letter-spacing="0">G2</text>
+<rect x="936" y="378" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="968.5" y="411.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">G</text>
+<rect x="1007" y="378" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1039.5" y="411.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">H</text>
+<rect x="1078" y="378" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1110.5" y="411.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">I</text>
+<path d="M353 398 L437 398" fill="none" stroke="#705752" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M437 398 l-9.0 -5.13 l-0.0 10.26 Z" fill="#705752" stroke="#705752" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M437 408 L353 408" fill="none" stroke="#705752" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M353 408 l9.0 5.13 l-0.0 -10.26 Z" fill="#705752" stroke="#705752" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M763 398 L847 398" fill="none" stroke="#705752" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M847 398 l-9.0 -5.13 l-0.0 10.26 Z" fill="#705752" stroke="#705752" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M847 408 L763 408" fill="none" stroke="#705752" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M763 408 l9.0 5.13 l-0.0 -10.26 Z" fill="#705752" stroke="#705752" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <g id="bypass">
-<path d="M219.5 450 L219.5 491" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M219.5 491 l5.13 -9.0 l-10.26 0.0 Z" fill="#954500" stroke="#954500" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1010 450 L1010 491" fill="none" stroke="#C8D5DD" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1010 491 l5.13 -9.0 l-10.26 0.0 Z" fill="#C8D5DD" stroke="#C8D5DD" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="40" y="502" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#C8D5DD" stroke-width="2"/>
-<text xml:space="preserve" class="mono" x="80" y="547" font-size="22" font-weight="700" fill="#10283D" text-anchor="middle" letter-spacing="0">G0</text>
-<rect x="116" y="514" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="148.5" y="547.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">A</text>
-<rect x="187" y="514" width="65" height="50" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
-<path d="M213.5 539.0 L225.5 539.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="258" y="514" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="290.5" y="547.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">C</text>
-<rect x="860" y="502" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#C8D5DD" stroke-width="2"/>
-<text xml:space="preserve" class="mono" x="900" y="547" font-size="22" font-weight="700" fill="#10283D" text-anchor="middle" letter-spacing="0">G2</text>
-<rect x="936" y="514" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="968.5" y="547.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G</text>
-<rect x="1007" y="514" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="1039.5" y="547.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">H</text>
-<rect x="1078" y="514" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="1110.5" y="547.0" font-size="24" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">I</text>
-<path d="M355 528 L845 528" fill="none" stroke="#234AC0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M845 528 l-9.0 -5.13 l-0.0 10.26 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M845 550 L355 550" fill="none" stroke="#00675F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M355 550 l9.0 5.13 l-0.0 -10.26 Z" fill="#00675F" stroke="#00675F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<text xml:space="preserve" class="mono" x="600" y="519" font-size="19" font-weight="700" fill="#234AC0" text-anchor="middle" letter-spacing="0">G0.next = G2</text>
-<text xml:space="preserve" class="mono" x="600" y="576" font-size="19" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G2.prev = G0</text>
+<path d="M219.5 450 L219.5 491" fill="none" stroke="#784700" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M219.5 491 l5.13 -9.0 l-10.26 0.0 Z" fill="#784700" stroke="#784700" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1010 450 L1010 491" fill="none" stroke="#E0CEC3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1010 491 l5.13 -9.0 l-10.26 0.0 Z" fill="#E0CEC3" stroke="#E0CEC3" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="40" y="502" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#E0CEC3" stroke-width="2"/>
+<text xml:space="preserve" class="mono" x="80" y="547" font-size="22" font-weight="700" fill="#2C1822" text-anchor="middle" letter-spacing="0">G0</text>
+<rect x="116" y="514" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="148.5" y="547.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">A</text>
+<rect x="187" y="514" width="65" height="50" rx="5" fill="url(#vacant)" stroke="#D9951B" stroke-width="1.5"/>
+<path d="M213.5 539.0 L225.5 539.0" fill="none" stroke="#784700" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="258" y="514" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="290.5" y="547.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">C</text>
+<rect x="860" y="502" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#E0CEC3" stroke-width="2"/>
+<text xml:space="preserve" class="mono" x="900" y="547" font-size="22" font-weight="700" fill="#2C1822" text-anchor="middle" letter-spacing="0">G2</text>
+<rect x="936" y="514" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="968.5" y="547.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">G</text>
+<rect x="1007" y="514" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1039.5" y="547.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">H</text>
+<rect x="1078" y="514" width="65" height="50" rx="5" fill="#FFDBB9" stroke="#E6762B" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1110.5" y="547.0" font-size="24" font-weight="700" fill="#8A3208" text-anchor="middle" letter-spacing="0">I</text>
+<path d="M355 528 L845 528" fill="none" stroke="#E34413" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M845 528 l-9.0 -5.13 l-0.0 10.26 Z" fill="#E34413" stroke="#E34413" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M845 550 L355 550" fill="none" stroke="#451E2C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M355 550 l9.0 5.13 l-0.0 -10.26 Z" fill="#451E2C" stroke="#451E2C" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="600" y="519" font-size="19" font-weight="700" fill="#B92F10" text-anchor="middle" letter-spacing="0">G0.next = G2</text>
+<text xml:space="preserve" class="mono" x="600" y="576" font-size="19" font-weight="700" fill="#451E2C" text-anchor="middle" letter-spacing="0">G2.prev = G0</text>
 </g>
-<path d="M40 604 L1160 604" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M40 604 L1160 604" fill="none" stroke="#E0CEC3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <g id="reserve">
-<path d="M290.5 446 L290.5 496" fill="none" stroke="#00675F" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5"/>
-<circle cx="290.5" cy="447" r="4" fill="#00675F"/>
-<circle cx="290.5" cy="495" r="4" fill="#00675F"/>
-<text xml:space="preserve" class="sans" x="307" y="477" font-size="17" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="0">same address</text>
-<text xml:space="preserve" class="sans" x="616" y="477" font-size="21" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">B, D, E and F expire.</text>
-<path d="M734 446 Q734 455 747 455 H784 Q800 455 800 471 V609 Q800 622 787 622 H711 Q699 622 699 636" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
-<path d="M699 636 l5.13 -9.0 l-10.26 0.0 Z" fill="#954500" stroke="#954500" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M800 522 L800 534" fill="none" stroke="#FAFCFD" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M800 522 L800 534" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M800 544 L800 556" fill="none" stroke="#FAFCFD" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M800 544 L800 556" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M800 598 L800 610" fill="none" stroke="#FAFCFD" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M800 598 L800 610" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-<text xml:space="preserve" class="sans" x="817" y="479" font-size="18" font-weight="700" fill="#954500" text-anchor="start" letter-spacing="0">unlink G1</text>
-<text xml:space="preserve" class="mono" x="40" y="643" font-size="17" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="1.1">NEXT FRAME</text>
-<text xml:space="preserve" class="sans" x="40" y="679" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">C stays in its slot. Iteration skips</text>
-<text xml:space="preserve" class="sans" x="40" y="707" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">B’s hole and visits A, C, G, H, I.</text>
-<rect x="450" y="643" width="300" height="74" rx="10" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="2" stroke-dasharray="6 5"/>
-<text xml:space="preserve" class="mono" x="490" y="688" font-size="22" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">G1</text>
-<rect x="526" y="655" width="65" height="50" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
-<rect x="597" y="655" width="65" height="50" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
-<rect x="668" y="655" width="65" height="50" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
-<text xml:space="preserve" class="mono" x="813" y="643" font-size="17" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="1.1">RESERVE LIST</text>
-<text xml:space="preserve" class="sans" x="813" y="679" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Hive can reuse G1 when it</text>
-<text xml:space="preserve" class="sans" x="813" y="707" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">needs another group.</text>
+<path d="M290.5 446 L290.5 496" fill="none" stroke="#451E2C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5"/>
+<circle cx="290.5" cy="447" r="4" fill="#451E2C"/>
+<circle cx="290.5" cy="495" r="4" fill="#451E2C"/>
+<text xml:space="preserve" class="sans" x="307" y="477" font-size="17" font-weight="700" fill="#451E2C" text-anchor="start" letter-spacing="0">same address</text>
+<text xml:space="preserve" class="sans" x="616" y="477" font-size="21" font-weight="700" fill="#784700" text-anchor="middle" letter-spacing="0">B, D, E and F expire.</text>
+<path d="M734 446 Q734 455 747 455 H784 Q800 455 800 471 V609 Q800 622 787 622 H711 Q699 622 699 636" fill="none" stroke="#784700" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M699 636 l5.13 -9.0 l-10.26 0.0 Z" fill="#784700" stroke="#784700" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 522 L800 534" fill="none" stroke="#FFFBF7" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 522 L800 534" fill="none" stroke="#784700" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 544 L800 556" fill="none" stroke="#FFFBF7" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 544 L800 556" fill="none" stroke="#784700" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 598 L800 610" fill="none" stroke="#FFFBF7" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 598 L800 610" fill="none" stroke="#784700" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="sans" x="817" y="479" font-size="18" font-weight="700" fill="#784700" text-anchor="start" letter-spacing="0">unlink G1</text>
+<text xml:space="preserve" class="mono" x="40" y="643" font-size="17" font-weight="700" fill="#8A3208" text-anchor="start" letter-spacing="1.1">NEXT FRAME</text>
+<text xml:space="preserve" class="sans" x="40" y="679" font-size="20" font-weight="400" fill="#543A36" text-anchor="start" letter-spacing="0">C stays in its slot. Iteration skips</text>
+<text xml:space="preserve" class="sans" x="40" y="707" font-size="20" font-weight="400" fill="#543A36" text-anchor="start" letter-spacing="0">B’s hole and visits A, C, G, H, I.</text>
+<rect x="450" y="643" width="300" height="74" rx="10" fill="#F5ECE6" stroke="#E0CEC3" stroke-width="2" stroke-dasharray="6 5"/>
+<text xml:space="preserve" class="mono" x="490" y="688" font-size="22" font-weight="700" fill="#705752" text-anchor="middle" letter-spacing="0">G1</text>
+<rect x="526" y="655" width="65" height="50" rx="5" fill="#F5ECE6" stroke="#C4AFA6" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="597" y="655" width="65" height="50" rx="5" fill="#F5ECE6" stroke="#C4AFA6" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="668" y="655" width="65" height="50" rx="5" fill="#F5ECE6" stroke="#C4AFA6" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text xml:space="preserve" class="mono" x="813" y="643" font-size="17" font-weight="700" fill="#705752" text-anchor="start" letter-spacing="1.1">RESERVE LIST</text>
+<text xml:space="preserve" class="sans" x="813" y="679" font-size="20" font-weight="400" fill="#543A36" text-anchor="start" letter-spacing="0">Hive can reuse G1 when it</text>
+<text xml:space="preserve" class="sans" x="813" y="707" font-size="20" font-weight="400" fill="#543A36" text-anchor="start" letter-spacing="0">needs another group.</text>
 </g>
 </svg>
