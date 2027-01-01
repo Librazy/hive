@@ -13,9 +13,15 @@
 </defs>
 <rect x="0" y="0" width="1200" height="760" rx="0" fill="#FAFCFD" stroke="none" stroke-width="1.5"/>
 <g id="header">
-<path d="M46 24 l7 4 v8 l-7 4 l-7 -4 v-8 Z" fill="#00675F" stroke="#00675F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M63 24 l7 4 v8 l-7 4 l-7 -4 v-8 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M54.5 39 l7 4 v8 l-7 4 l-7 -4 v-8 Z" fill="#EDAC57" stroke="#EDAC57" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<!-- assets/logos/ferris-honeycomb-compact.svg -->
+<g transform="translate(60 40) scale(2 1.1547) translate(0 -9)">
+  <path fill="#ff741c" d="M-8 -2 -7 -1 -7 1 -8 2 -8 4 -7 5 -6 4 -6 2 -5 1 -4 2 -4 4 -5 5 -5 7 -4 8 -3 7 -3 5 -2 4 -2 2 -1 1 0 2 1 1 2 2 2 4 3 5 3 7 4 8 5 7 5 5 4 4 4 2 5 1 6 2 6 4 7 5 8 4 8 2 7 1 7 -1 8 -2 9 -1 9 1 10 2 10 4 9 5 9 7 8 8 8 10 7 11 6 10 5 11 5 13 6 14 7 13 8 14 8 16 9 17 9 19 8 20 7 19 7 17 6 16 5 17 4 16 3 17 3 19 2 20 1 19 1 17 0 16 -1 17 -1 19 -2 20 -3 19 -3 17 -4 16 -5 17 -6 16 -7 17 -7 19 -8 20 -9 19 -9 17 -8 16 -8 14 -7 13 -6 14 -5 13 -5 11 -6 10 -7 11 -8 10 -8 8 -9 7 -9 5 -10 4 -10 2 -9 1 -9 -1Z"/>
+  <path fill="#ed4116" d="M-7 13 -6 14 -5 13 -4 14 -4 16 -5 17 -6 16 -7 17 -7 19 -8 20 -9 19 -9 17 -8 16 -8 14Z M5 13 6 14 7 13 8 14 8 16 9 17 9 19 8 20 7 19 7 17 6 16 5 17 4 16 4 14Z M-2 16 -1 17 -1 19 -2 20 -3 19 -3 17Z M2 16 3 17 3 19 2 20 1 19 1 17Z"/>
+  <path fill="#ffb827" d="M-1 1 0 2 1 1 2 2 2 4 1 5 1 7 0 8 -1 7 -1 5 -2 4 -2 2Z"/>
+  <path fill="#2c1822" d="M-2 10l1 1v2l-1 1-1-1V11ZM2 10l1 1v2l-1 1-1-1V11Z"/>
+  <path d="M-1 15l1 1 1-1" stroke="#2c1822" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.05" fill="none"/>
+  <path fill="#fff" d="M-2.25 10.8l.4.4V12l-.4.4-.4-.4v-.8ZM2.25 10.8l.4.4V12l-.4.4-.4-.4v-.8Z"/>
+</g>
 <text xml:space="preserve" class="mono" x="88" y="47" font-size="19" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="1.1">HIVE</text>
 <path d="M151 31 L151 49" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <text xml:space="preserve" class="mono" x="171" y="47" font-size="17" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="1.1">OVERVIEW</text>
