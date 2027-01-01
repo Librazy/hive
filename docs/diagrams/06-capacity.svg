@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc" lang="en">
+<title id="title">Hive | When do live values move?</title>
+<desc id="desc">G0 contains A F G H, G1 contains I J K and G2 is reserved. Trimming releases G2 while preserving G0 and G1. Shrinking then compacts the survivors into a new group with capacity eight. Clearing instead keeps allocated storage and drops all values.</desc>
+<defs>
+  <style>
+    .sans { font-family: Arial, "Liberation Sans", sans-serif }
+    .mono { font-family: Consolas, "Liberation Mono", monospace }
+  </style>
+  <pattern id="vacant" width="10" height="10" patternUnits="userSpaceOnUse">
+    <rect width="10" height="10" fill="#FFF0D5"/>
+    <path d="M-1 1L1 -1M0 10L10 0M9 11L11 9" stroke="#F2CB8F" stroke-width="1.6"/>
+  </pattern>
+</defs>
+<rect x="0" y="0" width="1200" height="760" rx="0" fill="#FAFCFD" stroke="none" stroke-width="1.5"/>
+<g id="header">
+<path d="M46 24 l7 4 v8 l-7 4 l-7 -4 v-8 Z" fill="#00675F" stroke="#00675F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M63 24 l7 4 v8 l-7 4 l-7 -4 v-8 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M54.5 39 l7 4 v8 l-7 4 l-7 -4 v-8 Z" fill="#EDAC57" stroke="#EDAC57" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="88" y="47" font-size="19" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="1.1">HIVE</text>
+<path d="M151 31 L151 49" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="171" y="47" font-size="17" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="1.1">CAPACITY</text>
+<text xml:space="preserve" class="mono" x="953" y="47" font-size="17" font-weight="700" fill="#516A7A" text-anchor="end" letter-spacing="0">06 / 06</text>
+<rect x="977" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<rect x="1008" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<rect x="1039" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<rect x="1070" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<rect x="1101" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<rect x="1132" y="36" width="26" height="7" rx="2" fill="#234AC0" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="sans" x="40" y="101" font-size="44" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">When do live values move?</text>
+<text xml:space="preserve" class="sans" x="41" y="139" font-size="22" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Start after erasing D. With eight slots per group, the seven survivors could all fit in a single group.</text>
+<path d="M40 165 L1160 165" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="initial">
+<text xml:space="preserve" class="mono" x="40" y="205" font-size="16" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="1.1">AFTER ERASURE</text>
+<text xml:space="preserve" class="mono" x="1160" y="206" font-size="20" font-weight="700" fill="#10283D" text-anchor="end" letter-spacing="0">len = 7     capacity = 24</text>
+<rect x="42.0" y="225" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="60.5" y="253.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">A</text>
+<rect x="83.0" y="225" width="37" height="42" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M95.5 246.0 L107.5 246.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="124.0" y="225" width="37" height="42" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M136.5 246.0 L148.5 246.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="165.0" y="225" width="37" height="42" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M177.5 246.0 L189.5 246.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="206.0" y="225" width="37" height="42" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M218.5 246.0 L230.5 246.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="247.0" y="225" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="265.5" y="253.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">F</text>
+<rect x="288.0" y="225" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="306.5" y="253.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G</text>
+<rect x="329.0" y="225" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="347.5" y="253.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">H</text>
+<path d="M378 241 L420 241" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M420 241 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M420 251 L378 251" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M378 251 l9.0 5.13 l-0.0 -10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="432.0" y="225" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="450.5" y="253.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">I</text>
+<rect x="473.0" y="225" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="491.5" y="253.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">J</text>
+<rect x="514.0" y="225" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="532.5" y="253.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">K</text>
+<rect x="555.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="596.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="637.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="678.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="719.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="834.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="875.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="916.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="957.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="998.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="1039.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="1080.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="1121.0" y="225" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text xml:space="preserve" class="mono" x="996" y="299" font-size="18" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">G2  /  reserved</text>
+<text xml:space="preserve" class="mono" x="204" y="299" font-size="18" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G0  /  4 live</text>
+<text xml:space="preserve" class="mono" x="594" y="299" font-size="18" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G1  /  3 live</text>
+</g>
+<path d="M40 322 L1160 322" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g id="trim">
+<text xml:space="preserve" class="mono" x="40" y="363" font-size="24" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">trim_capacity()</text>
+<text xml:space="preserve" class="mono" x="1160" y="363" font-size="20" font-weight="700" fill="#10283D" text-anchor="end" letter-spacing="0">len = 7     capacity = 16</text>
+<rect x="42.0" y="384" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="60.5" y="412.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">A</text>
+<rect x="83.0" y="384" width="37" height="42" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M95.5 405.0 L107.5 405.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="124.0" y="384" width="37" height="42" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M136.5 405.0 L148.5 405.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="165.0" y="384" width="37" height="42" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M177.5 405.0 L189.5 405.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="206.0" y="384" width="37" height="42" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M218.5 405.0 L230.5 405.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="247.0" y="384" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="265.5" y="412.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">F</text>
+<rect x="288.0" y="384" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="306.5" y="412.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G</text>
+<rect x="329.0" y="384" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="347.5" y="412.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">H</text>
+<path d="M378 400 L420 400" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M420 400 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M420 410 L378 410" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M378 410 l9.0 5.13 l-0.0 -10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="432.0" y="384" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="450.5" y="412.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">I</text>
+<rect x="473.0" y="384" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="491.5" y="412.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">J</text>
+<rect x="514.0" y="384" width="37" height="42" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="532.5" y="412.0" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">K</text>
+<rect x="555.0" y="384" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="596.0" y="384" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="637.0" y="384" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="678.0" y="384" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="719.0" y="384" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="833" y="384" width="325" height="42" rx="5" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5" stroke-dasharray="6 6"/>
+<text xml:space="preserve" class="mono" x="996" y="412" font-size="18" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">G2 released</text>
+<text xml:space="preserve" class="mono" x="204" y="458" font-size="18" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G0  /  4 live</text>
+<text xml:space="preserve" class="mono" x="594" y="458" font-size="18" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G1  /  3 live</text>
+<text xml:space="preserve" class="sans" x="40" y="496" font-size="21" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Only empty storage is released. Every surviving value keeps its address.</text>
+</g>
+<path d="M40 523 L1160 523" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g id="compact">
+<text xml:space="preserve" class="mono" x="40" y="567" font-size="24" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">shrink_to_fit()</text>
+<text xml:space="preserve" class="mono" x="1160" y="567" font-size="20" font-weight="700" fill="#10283D" text-anchor="end" letter-spacing="0">len = 7     capacity = 8</text>
+<rect x="42.0" y="591" width="37" height="42" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="60.5" y="619.0" font-size="20" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">A</text>
+<rect x="83.0" y="591" width="37" height="42" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="101.5" y="619.0" font-size="20" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">F</text>
+<rect x="124.0" y="591" width="37" height="42" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="142.5" y="619.0" font-size="20" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G</text>
+<rect x="165.0" y="591" width="37" height="42" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="183.5" y="619.0" font-size="20" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">H</text>
+<rect x="206.0" y="591" width="37" height="42" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="224.5" y="619.0" font-size="20" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">I</text>
+<rect x="247.0" y="591" width="37" height="42" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="265.5" y="619.0" font-size="20" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">J</text>
+<rect x="288.0" y="591" width="37" height="42" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="306.5" y="619.0" font-size="20" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">K</text>
+<rect x="329.0" y="591" width="37" height="42" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text xml:space="preserve" class="mono" x="204" y="663" font-size="18" font-weight="700" fill="#234AC0" text-anchor="middle" letter-spacing="0">New group  /  7 live</text>
+<text xml:space="preserve" class="sans" x="432" y="611" font-size="22" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Compaction invalidates every old element pointer.</text>
+<text xml:space="preserve" class="sans" x="432" y="645" font-size="19" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Hive moves values in iteration order and frees both old groups.</text>
+<text xml:space="preserve" class="sans" x="432" y="672" font-size="19" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">It skips compaction if moving would save no slots.</text>
+</g>
+<rect x="40" y="696" width="1120" height="47" rx="6" fill="#E4EBFF" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="59" y="727" font-size="20" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">clear()</text>
+<text xml:space="preserve" class="sans" x="162" y="727" font-size="20" font-weight="400" fill="#10283D" text-anchor="start" letter-spacing="0">drops all live values and keeps the groups in reserve for future insertions.</text>
+</svg>
