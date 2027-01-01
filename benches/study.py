@@ -139,7 +139,9 @@ def instrument_baseline(edit, source):
         "let group = self.find_group_for(byte_ptr)?;",
         finish,
         "unsafe fn finish_range_erase(&mut self, group: NonNull<Group<T, A>>, index: u16, len: u16) {",
-        "self.drop_selected(group, &selected[..count]);",
+        # The buffered filter predates both the lookup and filtering changes.
+        "self.drop_selected(group, &selected[..count]);" if "unsafe fn erase_selected(" in source
+        else "self.hive.finish_group_erase(group, false);",
         retire,
     ]
     for counter, site in enumerate(sites):

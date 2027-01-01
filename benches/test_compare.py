@@ -304,7 +304,9 @@ class ComparisonTests(unittest.TestCase):
             root = Path(tmp)
             binary, rows, _, metadata = snapshot(root, "HEAD", harness(), "dev", "baseline")
             # HEAD can still be the pre-#39 base when testing an uncommitted harness.
-            legacy = "enum EraseOrder {" in (root / "src/hive.rs").read_text(encoding="utf-8")
+            source = (root / "src/hive.rs").read_text(encoding="utf-8")
+            legacy = "enum EraseOrder {" in source
+            buffered = "unsafe fn erase_selected(" in source
             work = study.count_work(root, "baseline", "dev", rows)
             self.assertEqual(sha256(Path(binary)), metadata["executables"]["study"]["sha256"])
         self.assertEqual(len(rows), 427)
@@ -362,6 +364,13 @@ class ComparisonTests(unittest.TestCase):
             if width != "u32":
                 self.assertGreaterEqual(work[natural]["groups_retired"], 785)
 
+        for name, row in rows.items():
+            if name.startswith("filter_"):
+                self.assertEqual((row["hive_allocs"], row["hive_frees"]), (0, 0), name)
+                if not buffered:
+                    self.assertEqual((row["scratch_allocs"], row["scratch_frees"],
+                                      row["scratch_bytes"], row["scratch_peak"]), (0, 0, 0, 0), name)
+                    self.assertEqual((work[name]["lookups"], work[name]["group_checks"]), (0, 0), name)
         for op in ("retain", "mutate", "unique"):
             for n in (1024, 8192, 65536, 1000000):
                 name = f"filter_{op}_all_u32_n{n}"
@@ -369,8 +378,9 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(row["live_after"], int(op == "unique"))
                 self.assertEqual(row["operations"], n)
                 self.assertEqual(row["scratch_allocs"], row["scratch_frees"])
-                # The Rust target can have a different pointer width from Python.
-                self.assertGreaterEqual(row["scratch_peak"], n - row["live_after"])
+                if buffered:
+                    # The Rust target can have a different pointer width from Python.
+                    self.assertGreaterEqual(row["scratch_peak"], n - row["live_after"])
                 self.assertGreaterEqual(row["scratch_bytes"], row["scratch_peak"])
                 self.assertEqual(work[name]["whole_groups"], (n + 255) // 256 - row["live_after"])
             for pattern, live, erased, singles, ranges, whole in [
@@ -386,8 +396,7 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual((row["operations"], row["live_after"]), (live, live - erased), name)
                 self.assertEqual((w["single_erases"], w["range_erases"], w["whole_groups"]),
                                  (singles, ranges, whole), name)
-                self.assertEqual(row["scratch_allocs"] > 0, bool(erased), name)
-                self.assertEqual(row["hive_allocs"], 0, name)
+                self.assertEqual(row["scratch_allocs"] > 0, buffered and bool(erased), name)
         lines = study.tables(dict(study="baseline", allocations=dict(base=rows, candidate=rows),
                                   work=dict(base=work, candidate=work), summary={"filter_retain_keep_u32_n8192": {}}))
         self.assertIn("Checks/unit", "\n".join(lines))
