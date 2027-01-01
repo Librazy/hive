@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc" lang="en">
 <title id="title">Hive | What is Hive?</title>
-<desc id="desc">The head group G0 links to G1, which links to the tail group G2. Each group has a next and a prev link and four contiguous slots in this example. After erasing B, iteration skips the hole between A and C. X can reuse the hole without moving any other value. Growth links a new tail when all slots are full.</desc>
+<desc id="desc">The head group G0 links to G1, which links to the tail group G2. Each group has a next and a prev link and four contiguous slots in this example. After erasing B, iteration skips the hole between A and C. X can reuse the hole without moving any other value. A separate growth example shows group capacities of 4, 4, 8 and 16.</desc>
 <defs>
   <style>
     .sans { font-family: Arial, "Liberation Sans", sans-serif }
@@ -116,29 +116,32 @@
 </g>
 <path d="M600 520 L600 723" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <g id="between">
-<text xml:space="preserve" class="sans" x="638" y="539" font-size="26" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Between groups</text>
-<text xml:space="preserve" class="sans" x="638" y="575" font-size="21" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">When all slots fill, Hive links a new group at the tail.</text>
-<text xml:space="preserve" class="sans" x="638" y="605" font-size="21" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">All existing values keep their addresses.</text>
-<rect x="638" y="640" width="90" height="54" rx="6" fill="#10283D" stroke="none" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="683" y="675" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G0</text>
-<path d="M736 662 L774 662" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M774 662 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M774 672 L736 672" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M736 672 l9.0 5.13 l-0.0 -10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="782" y="640" width="90" height="54" rx="6" fill="#10283D" stroke="none" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="827" y="675" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G1</text>
-<path d="M880 662 L918 662" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M918 662 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M918 672 L880 672" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M880 672 l9.0 5.13 l-0.0 -10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="926" y="640" width="90" height="54" rx="6" fill="#10283D" stroke="none" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="971" y="675" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G2</text>
-<path d="M1024 662 L1062 662" fill="none" stroke="#234AC0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1062 662 l-9.0 -5.13 l-0.0 10.26 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1062 672 L1024 672" fill="none" stroke="#234AC0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1024 672 l9.0 5.13 l-0.0 -10.26 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="1070" y="640" width="90" height="54" rx="6" fill="#234AC0" stroke="none" stroke-width="1.5"/>
-<text xml:space="preserve" class="mono" x="1115" y="675" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G3</text>
-<text xml:space="preserve" class="mono" x="1115" y="722" font-size="18" font-weight="700" fill="#234AC0" text-anchor="middle" letter-spacing="0">new tail</text>
+<text xml:space="preserve" class="sans" x="638" y="539" font-size="26" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Growth example</text>
+<text xml:space="preserve" class="sans" x="638" y="575" font-size="21" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">A full Hive can link a larger group at the tail.</text>
+<text xml:space="preserve" class="sans" x="638" y="605" font-size="21" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Existing groups keep their slots and addresses.</text>
+<rect x="638" y="640" width="70" height="54" rx="6" fill="#10283D" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="673.0" y="675" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G0</text>
+<path d="M715 662 L747 662" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M747 662 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M747 672 L715 672" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M715 672 l9.0 5.13 l-0.0 -10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="673.0" y="721" font-size="16" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">4 slots</text>
+<rect x="754" y="640" width="70" height="54" rx="6" fill="#10283D" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="789.0" y="675" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G1</text>
+<path d="M831 662 L863 662" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M863 662 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M863 672 L831 672" fill="none" stroke="#516A7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M831 672 l9.0 5.13 l-0.0 -10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="789.0" y="721" font-size="16" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">4 slots</text>
+<rect x="870" y="640" width="100" height="54" rx="6" fill="#10283D" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="920.0" y="675" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G2</text>
+<path d="M977 662 L1009 662" fill="none" stroke="#234AC0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1009 662 l-9.0 -5.13 l-0.0 10.26 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1009 672 L977 672" fill="none" stroke="#234AC0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M977 672 l9.0 5.13 l-0.0 -10.26 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="920.0" y="721" font-size="16" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">8 slots</text>
+<rect x="1016" y="640" width="144" height="54" rx="6" fill="#234AC0" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1088.0" y="675" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G3</text>
+<text xml:space="preserve" class="mono" x="1088.0" y="721" font-size="16" font-weight="700" fill="#234AC0" text-anchor="middle" letter-spacing="0">16 slots</text>
 </g>
 </svg>

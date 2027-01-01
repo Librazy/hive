@@ -4,7 +4,9 @@
 
 A Rust port of [`plf::hive`](https://github.com/mattreecebentley/plf_hive), the bucket-based unordered container proposed as `std::hive` in [P0447](https://wg21.link/p0447).
 
-`Hive<T>` stores elements in a doubly linked list of groups. Each group holds a fixed number of contiguous slots and a skipfield that tracks erasures. Inserting values and erasing other values preserve the addresses of surviving elements. Compaction can invalidate pointers. This makes `Hive` well-suited for object pools, entity-component systems, particle systems, and workloads that need stable references with frequent insertion and erasure.
+`Hive<T>` stores elements in a doubly linked list of groups. Each group has contiguous slots and a skipfield that tracks erasures. Its capacity stays fixed once allocated. New groups can grow geometrically up to a configured maximum. The public API calls these groups “blocks” in names such as `BlockCapacityLimits`.
+
+Inserting values and erasing other values preserve the addresses of surviving elements. Compaction can invalidate pointers. This makes `Hive` well-suited for object pools, entity-component systems, particle systems, and workloads that need stable addresses with frequent insertion and erasure.
 
 The [visual guide](docs/diagrams/README.md) shows how groups link together, how a particle pool reuses them, and how individual operations work.
 
