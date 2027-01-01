@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logos/ferris-honeycomb-arrows.svg" width="256" alt="Hive’s honeycomb Ferris with two-way arrows">
+</p>
+
 # hive
 
 [![License](https://img.shields.io/badge/license-Zlib-blue.svg)](LICENSE.md)
