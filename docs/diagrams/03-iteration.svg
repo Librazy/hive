@@ -1,0 +1,519 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc" lang="en">
+<title id="title">Hive | One jump crosses the entire run</title>
+<desc id="desc">In G0 a forward step from A reads 4 at slot 1 and lands at F in slot 5. A reverse step from F reads 4 at slot 4 and lands at A. After H, iteration continues at I in G1. A fresh iter().nth(5) skips G0 using its live count and yields J.</desc>
+<defs>
+  <style>
+    .sans { font-family: Arial, "Liberation Sans", sans-serif }
+    .mono { font-family: Consolas, "Liberation Mono", monospace }
+
+    @media screen and (prefers-reduced-motion: no-preference) {
+      #trace { display: inline; user-select: none }
+      #still { display: none }
+      #trace * { animation-duration: 30s; animation-iteration-count: infinite; animation-timing-function: linear }
+      #elapsed { transform-origin: 40px 0; animation-name: elapsed }
+      @keyframes elapsed { from { transform: scaleX(0) } to { transform: scaleX(1) } }
+      #paused:target ~ #trace * { animation-play-state: paused }
+      #still:target { display: inline }
+      #still:target ~ #trace, #still:target ~ #controls { display: none }
+      #controls { display: inline; cursor: pointer }
+      #controls #resume, #paused:target ~ #controls #pause { display: none }
+      #paused:target ~ #controls #resume { display: inline }
+      #pause text { visibility: hidden }
+      #pause:hover text, #pause:focus text { visibility: visible }
+      #trace .at-0-11 { animation-name: at-0-11; animation-timing-function: step-end }
+      @keyframes at-0-11 { 0% { opacity: 1 } 11% { opacity: 0 } }
+      #trace .at-11-23 { animation-name: at-11-23; animation-timing-function: step-end }
+      @keyframes at-11-23 { 0% { opacity: 0 } 11% { opacity: 1 } 23% { opacity: 0 } }
+      #trace .at-23-34 { animation-name: at-23-34; animation-timing-function: step-end }
+      @keyframes at-23-34 { 0% { opacity: 0 } 23% { opacity: 1 } 34% { opacity: 0 } }
+      #trace .at-34-47 { animation-name: at-34-47; animation-timing-function: step-end }
+      @keyframes at-34-47 { 0% { opacity: 0 } 34% { opacity: 1 } 47% { opacity: 0 } }
+      #trace .at-47-61 { animation-name: at-47-61; animation-timing-function: step-end }
+      @keyframes at-47-61 { 0% { opacity: 0 } 47% { opacity: 1 } 61% { opacity: 0 } }
+      #trace .at-61-76 { animation-name: at-61-76; animation-timing-function: step-end }
+      @keyframes at-61-76 { 0% { opacity: 0 } 61% { opacity: 1 } 76% { opacity: 0 } }
+      #trace .at-76-88 { animation-name: at-76-88; animation-timing-function: step-end }
+      @keyframes at-76-88 { 0% { opacity: 0 } 76% { opacity: 1 } 88% { opacity: 0 } }
+      #trace .at-88-100 { animation-name: at-88-100; animation-timing-function: step-end }
+      @keyframes at-88-100 { 0% { opacity: 0 } 88% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-11-34 { animation-name: at-11-34; animation-timing-function: step-end }
+      @keyframes at-11-34 { 0% { opacity: 0 } 11% { opacity: 1 } 34% { opacity: 0 } }
+      #trace .at-76-100 { animation-name: at-76-100; animation-timing-function: step-end }
+      @keyframes at-76-100 { 0% { opacity: 0 } 76% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-0-76 { animation-name: at-0-76; animation-timing-function: step-end }
+      @keyframes at-0-76 { 0% { opacity: 1 } 76% { opacity: 0 } }
+      #forward-cursor { animation-name: forward-cursor; animation-timing-function: ease-in-out }
+      @keyframes forward-cursor {
+        0% { transform: translate(0px, 0px) }
+        23% { transform: translate(0px, 0px) }
+        24% { transform: translate(0px, -62px) }
+        27% { transform: translate(390px, -62px) }
+        28% { transform: translate(390px, 0px) }
+        35% { transform: translate(390px, 0px) }
+        37% { transform: translate(468px, 0px) }
+        41% { transform: translate(468px, 0px) }
+        43% { transform: translate(546px, 0px) }
+        53% { transform: translate(546px, 0px) }
+        57% { transform: translate(763px, 0px) }
+        62% { transform: translate(763px, 0px) }
+        64% { transform: translate(833px, 0px) }
+        67% { transform: translate(833px, 0px) }
+        69% { transform: translate(903px, 0px) }
+        100% { transform: translate(903px, 0px) }
+      }
+      #reverse-cursor { animation-name: reverse-cursor; animation-timing-function: ease-in-out }
+      @keyframes reverse-cursor {
+        0% { transform: translate(390px, 0px) }
+        88% { transform: translate(390px, 0px) }
+        89% { transform: translate(390px, -62px) }
+        92% { transform: translate(0px, -62px) }
+        93% { transform: translate(0px, 0px) }
+        100% { transform: translate(0px, 0px) }
+      }
+      #trace .at-0-23 { animation-name: at-0-23; animation-timing-function: step-end }
+      @keyframes at-0-23 { 0% { opacity: 1 } 23% { opacity: 0 } }
+      #trace .at-28-35 { animation-name: at-28-35; animation-timing-function: step-end }
+      @keyframes at-28-35 { 0% { opacity: 0 } 28% { opacity: 1 } 35% { opacity: 0 } }
+      #trace .at-37-41 { animation-name: at-37-41; animation-timing-function: step-end }
+      @keyframes at-37-41 { 0% { opacity: 0 } 37% { opacity: 1 } 41% { opacity: 0 } }
+      #trace .at-43-53 { animation-name: at-43-53; animation-timing-function: step-end }
+      @keyframes at-43-53 { 0% { opacity: 0 } 43% { opacity: 1 } 53% { opacity: 0 } }
+      #trace .at-57-62 { animation-name: at-57-62; animation-timing-function: step-end }
+      @keyframes at-57-62 { 0% { opacity: 0 } 57% { opacity: 1 } 62% { opacity: 0 } }
+      #trace .at-64-67 { animation-name: at-64-67; animation-timing-function: step-end }
+      @keyframes at-64-67 { 0% { opacity: 0 } 64% { opacity: 1 } 67% { opacity: 0 } }
+      #trace .at-69-76 { animation-name: at-69-76; animation-timing-function: step-end }
+      @keyframes at-69-76 { 0% { opacity: 0 } 69% { opacity: 1 } 76% { opacity: 0 } }
+      #trace .at-93-100 { animation-name: at-93-100; animation-timing-function: step-end }
+      @keyframes at-93-100 { 0% { opacity: 0 } 93% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-0-100 { animation-name: at-0-100; animation-timing-function: step-end }
+      @keyframes at-0-100 { 0% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-28-100 { animation-name: at-28-100; animation-timing-function: step-end }
+      @keyframes at-28-100 { 0% { opacity: 0 } 28% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-37-100 { animation-name: at-37-100; animation-timing-function: step-end }
+      @keyframes at-37-100 { 0% { opacity: 0 } 37% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-43-100 { animation-name: at-43-100; animation-timing-function: step-end }
+      @keyframes at-43-100 { 0% { opacity: 0 } 43% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-57-100 { animation-name: at-57-100; animation-timing-function: step-end }
+      @keyframes at-57-100 { 0% { opacity: 0 } 57% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-64-100 { animation-name: at-64-100; animation-timing-function: step-end }
+      @keyframes at-64-100 { 0% { opacity: 0 } 64% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-69-100 { animation-name: at-69-100; animation-timing-function: step-end }
+      @keyframes at-69-100 { 0% { opacity: 0 } 69% { opacity: 1 } 100% { opacity: 0 } }
+      #trace .at-11-28 { animation-name: at-11-28; animation-timing-function: step-end }
+      @keyframes at-11-28 { 0% { opacity: 0 } 11% { opacity: 1 } 28% { opacity: 0 } }
+      #trace .at-28-47 { animation-name: at-28-47; animation-timing-function: step-end }
+      @keyframes at-28-47 { 0% { opacity: 0 } 28% { opacity: 1 } 47% { opacity: 0 } }
+      #trace .at-61-69 { animation-name: at-61-69; animation-timing-function: step-end }
+      @keyframes at-61-69 { 0% { opacity: 0 } 61% { opacity: 1 } 69% { opacity: 0 } }
+    }
+  </style>
+  <pattern id="vacant" width="10" height="10" patternUnits="userSpaceOnUse">
+    <rect width="10" height="10" fill="#FFF0D5"/>
+    <path d="M-1 1L1 -1M0 10L10 0M9 11L11 9" stroke="#F2CB8F" stroke-width="1.6"/>
+  </pattern>
+</defs>
+<rect x="0" y="0" width="1200" height="760" rx="0" fill="#FAFCFD" stroke="none" stroke-width="1.5"/>
+<g id="header">
+<path d="M46 24 l7 4 v8 l-7 4 l-7 -4 v-8 Z" fill="#00675F" stroke="#00675F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M63 24 l7 4 v8 l-7 4 l-7 -4 v-8 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M54.5 39 l7 4 v8 l-7 4 l-7 -4 v-8 Z" fill="#EDAC57" stroke="#EDAC57" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="88" y="47" font-size="19" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="1.1">HIVE</text>
+<path d="M151 31 L151 49" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="171" y="47" font-size="17" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="1.1">ITERATION</text>
+<text xml:space="preserve" class="mono" x="953" y="47" font-size="17" font-weight="700" fill="#516A7A" text-anchor="end" letter-spacing="0">03 / 06</text>
+<rect x="977" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<rect x="1008" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<rect x="1039" y="36" width="26" height="7" rx="2" fill="#234AC0" stroke="none" stroke-width="1.5"/>
+<rect x="1070" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<rect x="1101" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<rect x="1132" y="36" width="26" height="7" rx="2" fill="#C8D5DD" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="sans" x="40" y="101" font-size="44" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">One jump crosses the entire run</text>
+<text xml:space="preserve" class="sans" x="41" y="139" font-size="22" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">From a live slot, step once and read the adjacent skipfield entry. A zero adds no distance.</text>
+<path d="M40 165 L1160 165" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="playing"/>
+<g id="paused"/>
+<g id="still">
+<g id="bidirectional-jump">
+<text xml:space="preserve" class="mono" x="40" y="203" font-size="16" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="1.1">G0  /  4 LIVE</text>
+<text xml:space="preserve" class="mono" x="910" y="203" font-size="16" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="1.1">G1  /  FIRST 4 SLOTS</text>
+<text xml:space="preserve" class="mono" x="385" y="207" font-size="21" font-weight="700" fill="#234AC0" text-anchor="middle" letter-spacing="0">forward     1 + skip[1] = 5</text>
+<path d="M160.5 245 v-20 H605.5 v20" fill="none" stroke="#234AC0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M605.5 245 l6.27 -11.0 l-12.54 0.0 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="160.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<text xml:space="preserve" class="mono" x="249.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">1</text>
+<text xml:space="preserve" class="mono" x="338.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">2</text>
+<text xml:space="preserve" class="mono" x="427.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">3</text>
+<text xml:space="preserve" class="mono" x="516.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">4</text>
+<text xml:space="preserve" class="mono" x="605.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">5</text>
+<text xml:space="preserve" class="mono" x="694.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">6</text>
+<text xml:space="preserve" class="mono" x="783.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">7</text>
+<text xml:space="preserve" class="mono" x="932.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<text xml:space="preserve" class="mono" x="993.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">1</text>
+<text xml:space="preserve" class="mono" x="1054.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">2</text>
+<text xml:space="preserve" class="mono" x="1115.5" y="267" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">3</text>
+<rect x="119.0" y="284" width="83" height="60" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="160.5" y="323.0" font-size="27" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">A</text>
+<rect x="208.0" y="284" width="83" height="60" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M243.5 314.0 L255.5 314.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="297.0" y="284" width="83" height="60" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M332.5 314.0 L344.5 314.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="386.0" y="284" width="83" height="60" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M421.5 314.0 L433.5 314.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="475.0" y="284" width="83" height="60" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M510.5 314.0 L522.5 314.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="564.0" y="284" width="83" height="60" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="605.5" y="323.0" font-size="27" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">F</text>
+<rect x="653.0" y="284" width="83" height="60" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="694.5" y="323.0" font-size="27" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G</text>
+<rect x="742.0" y="284" width="83" height="60" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="783.5" y="323.0" font-size="27" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">H</text>
+<rect x="905.0" y="284" width="55" height="60" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="932.5" y="322.0" font-size="25" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">I</text>
+<rect x="966.0" y="284" width="55" height="60" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="993.5" y="322.0" font-size="25" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">J</text>
+<rect x="1027.0" y="284" width="55" height="60" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1054.5" y="322.0" font-size="25" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">K</text>
+<rect x="1088.0" y="284" width="55" height="60" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text xml:space="preserve" class="mono" x="40" y="322" font-size="20" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">slot</text>
+<text xml:space="preserve" class="mono" x="40" y="385" font-size="20" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="0">skip</text>
+<rect x="119" y="354" width="83" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="160.5" y="383.5" font-size="22" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="208" y="354" width="83" height="45" rx="4" fill="#954500" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="249.5" y="383.5" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">4</text>
+<rect x="297" y="354" width="83" height="45" rx="4" fill="#FFF0D5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="338.5" y="383.5" font-size="22" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">2</text>
+<rect x="386" y="354" width="83" height="45" rx="4" fill="#FFF0D5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="427.5" y="383.5" font-size="22" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">1</text>
+<rect x="475" y="354" width="83" height="45" rx="4" fill="#954500" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="516.5" y="383.5" font-size="22" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">4</text>
+<rect x="564" y="354" width="83" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="605.5" y="383.5" font-size="22" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="653" y="354" width="83" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="694.5" y="383.5" font-size="22" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="742" y="354" width="83" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="783.5" y="383.5" font-size="22" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="905" y="354" width="55" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="932.5" y="383.5" font-size="21" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="966" y="354" width="55" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="993.5" y="383.5" font-size="21" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="1027" y="354" width="55" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1054.5" y="383.5" font-size="21" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="1088" y="354" width="55" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1115.5" y="383.5" font-size="21" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<path d="M837 314 L892 314" fill="none" stroke="#234AC0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M892 314 l-9.0 -5.13 l-0.0 10.26 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M605.5 410 v32 H160.5 v-32" fill="none" stroke="#00675F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M160.5 410 l-6.27 11.0 l12.54 0.0 Z" fill="#00675F" stroke="#00675F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="385" y="476" font-size="21" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">reverse     4 − skip[4] = 0</text>
+<text xml:space="preserve" class="sans" x="852" y="432" font-size="20" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">H steps past G0.</text>
+<text xml:space="preserve" class="sans" x="852" y="461" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Enter G1 at skip[0] = 0.</text>
+<text xml:space="preserve" class="sans" x="852" y="491" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Stop after K.</text>
+</g>
+<path d="M40 516 L1160 516" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g id="nth">
+<text xml:space="preserve" class="mono" x="40" y="554" font-size="16" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="1.1">WHOLE-GROUP JUMP</text>
+<text xml:space="preserve" class="mono" x="40" y="599" font-size="29" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">iter().nth(5)</text>
+<text xml:space="preserve" class="sans" x="40" y="638" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">A fresh iterator skips four live values in G0.</text>
+<text xml:space="preserve" class="sans" x="40" y="667" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">It skips one more in G1 and yields J.</text>
+<rect x="43.0" y="689" width="47" height="41" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="66.5" y="716.5" font-size="21" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">A</text>
+<rect x="96.0" y="689" width="47" height="41" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="119.5" y="716.5" font-size="21" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">F</text>
+<rect x="149.0" y="689" width="47" height="41" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="172.5" y="716.5" font-size="21" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G</text>
+<rect x="202.0" y="689" width="47" height="41" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="225.5" y="716.5" font-size="21" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">H</text>
+<path d="M262 710 L305 710" fill="none" stroke="#516A7A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M305 710 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="321.0" y="689" width="47" height="41" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="344.5" y="716.5" font-size="21" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">I</text>
+<rect x="374.0" y="689" width="47" height="41" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="397.5" y="716.5" font-size="21" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">J</text>
+<rect x="427.0" y="689" width="47" height="41" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="450.5" y="716.5" font-size="21" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">K</text>
+<text xml:space="preserve" class="mono" x="499" y="717" font-size="20" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">5 − 4 = 1</text>
+</g>
+<path d="M636 545 L636 728" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<g id="fold">
+<text xml:space="preserve" class="mono" x="675" y="554" font-size="16" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="1.1">FOLD BY GROUP</text>
+<text xml:space="preserve" class="sans" x="675" y="602" font-size="20" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Dense</text>
+<text xml:space="preserve" class="sans" x="856" y="602" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Walk at a fixed stride.</text>
+<text xml:space="preserve" class="sans" x="675" y="646" font-size="20" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Up to ⅛ erased</text>
+<text xml:space="preserve" class="sans" x="856" y="646" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Scan full 64-bit words.</text>
+<text xml:space="preserve" class="sans" x="675" y="690" font-size="20" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Over ⅛ erased</text>
+<text xml:space="preserve" class="sans" x="856" y="690" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">Jump by run length.</text>
+<text xml:space="preserve" class="sans" x="675" y="729" font-size="19" font-weight="400" fill="#516A7A" text-anchor="start" letter-spacing="0">Partial words use individual steps.</text>
+</g>
+</g>
+<g id="trace" display="none">
+<rect x="40" y="188" width="1120" height="62" rx="8" fill="#E4EBFF" stroke="none" stroke-width="1.5"/>
+<rect x="40" y="246" width="1120" height="4" rx="2" fill="#D5DEF7" stroke="none" stroke-width="1.5"/>
+<rect id="elapsed" x="40" y="246" width="1120" height="4" rx="2" fill="#234AC0"/>
+<svg id="step-marks" x="40" y="239" width="1120" height="18" aria-hidden="true">
+  <g transform="translate(-3 0)" fill="#10283D" stroke="#FAFCFD" stroke-width="2">
+    <rect x="11%" y="1" width="6" height="16" rx="3"/>
+    <rect x="23%" y="1" width="6" height="16" rx="3"/>
+    <rect x="34%" y="1" width="6" height="16" rx="3"/>
+    <rect x="47%" y="1" width="6" height="16" rx="3"/>
+    <rect x="61%" y="1" width="6" height="16" rx="3"/>
+    <rect x="76%" y="1" width="6" height="16" rx="3"/>
+    <rect x="88%" y="1" width="6" height="16" rx="3"/>
+  </g>
+</svg>
+<rect x="40" y="596" width="1120" height="136" rx="12" fill="#10283D" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="66" y="631" font-size="16" font-weight="700" fill="#9CE5D4" text-anchor="start" letter-spacing="1.1">OPERATION</text>
+<g class="at-0-11">
+<text xml:space="preserve" class="mono" x="61" y="226" font-size="17" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="1.1">STEP 01 / 08</text>
+<text xml:space="preserve" class="sans" x="235" y="227" font-size="23" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Start at A, the first live slot.</text>
+<text xml:space="preserve" class="mono" x="66" y="670" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="start" letter-spacing="0">front = G0[0]       remaining = 7</text>
+<text xml:space="preserve" class="sans" x="66" y="707" font-size="20" font-weight="400" fill="#D6E5EF" text-anchor="start" letter-spacing="0">There are four live values in G0 and three in G1. Only live slots contribute to the count.</text>
+</g>
+<g class="at-11-23">
+<text xml:space="preserve" class="mono" x="61" y="226" font-size="17" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="1.1">STEP 02 / 08</text>
+<text xml:space="preserve" class="sans" x="235" y="227" font-size="23" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Take A and read the next skip count.</text>
+<text xml:space="preserve" class="mono" x="66" y="670" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="start" letter-spacing="0">next = 0 + 1       skip[1] = 4</text>
+<text xml:space="preserve" class="sans" x="66" y="707" font-size="20" font-weight="400" fill="#D6E5EF" text-anchor="start" letter-spacing="0">The run starts at slot 1. Its length gives the distance to the next live slot.</text>
+</g>
+<g class="at-23-34">
+<text xml:space="preserve" class="mono" x="61" y="226" font-size="17" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="1.1">STEP 03 / 08</text>
+<text xml:space="preserve" class="sans" x="235" y="227" font-size="23" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Jump over all four holes to F.</text>
+<text xml:space="preserve" class="mono" x="66" y="670" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="start" letter-spacing="0">index = 1 + skip[1] = 5</text>
+<text xml:space="preserve" class="sans" x="66" y="707" font-size="20" font-weight="400" fill="#D6E5EF" text-anchor="start" letter-spacing="0">Hive never reads the erased values or the interior counts. F is next.</text>
+</g>
+<g class="at-34-47">
+<text xml:space="preserve" class="mono" x="61" y="226" font-size="17" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="1.1">STEP 04 / 08</text>
+<text xml:space="preserve" class="sans" x="235" y="227" font-size="23" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Step through the dense suffix.</text>
+<text xml:space="preserve" class="mono" x="66" y="670" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="start" letter-spacing="0">index = next + 0</text>
+<text xml:space="preserve" class="sans" x="66" y="707" font-size="20" font-weight="400" fill="#D6E5EF" text-anchor="start" letter-spacing="0">Both G and H have zero skip counts. Each step advances one slot.</text>
+</g>
+<g class="at-47-61">
+<text xml:space="preserve" class="mono" x="61" y="226" font-size="17" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="1.1">STEP 05 / 08</text>
+<text xml:space="preserve" class="sans" x="235" y="227" font-size="23" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Cross the group boundary after H.</text>
+<text xml:space="preserve" class="mono" x="66" y="670" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="start" letter-spacing="0">8 + skip[8] = 8       8 == G0.constructed</text>
+<text xml:space="preserve" class="sans" x="66" y="707" font-size="20" font-weight="400" fill="#D6E5EF" text-anchor="start" letter-spacing="0">The zero sentinel makes this read safe. Follow G0.next and enter G1 at skip[0] = 0.</text>
+</g>
+<g class="at-61-76">
+<text xml:space="preserve" class="mono" x="61" y="226" font-size="17" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="1.1">STEP 06 / 08</text>
+<text xml:space="preserve" class="sans" x="235" y="227" font-size="23" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Visit I, J and K, then stop.</text>
+<text xml:space="preserve" class="mono" x="66" y="670" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="start" letter-spacing="0">remaining → 0  after K</text>
+<text xml:space="preserve" class="sans" x="66" y="707" font-size="20" font-weight="400" fill="#D6E5EF" text-anchor="start" letter-spacing="0">The iterator counts down live values. The unused tail of G1 never yields anything.</text>
+</g>
+<g class="at-76-88">
+<text xml:space="preserve" class="mono" x="61" y="226" font-size="17" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="1.1">STEP 07 / 08</text>
+<text xml:space="preserve" class="sans" x="235" y="227" font-size="23" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Now trace a reverse step from F.</text>
+<text xml:space="preserve" class="mono" x="66" y="670" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="start" letter-spacing="0">prev = 5 − 1       skip[4] = 4</text>
+<text xml:space="preserve" class="sans" x="66" y="707" font-size="20" font-weight="400" fill="#D6E5EF" text-anchor="start" letter-spacing="0">A reverse cursor reads the length at the other end of the same erased run.</text>
+</g>
+<g class="at-88-100">
+<text xml:space="preserve" class="mono" x="61" y="226" font-size="17" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="1.1">STEP 08 / 08</text>
+<text xml:space="preserve" class="sans" x="235" y="227" font-size="23" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">Jump back to A.</text>
+<text xml:space="preserve" class="mono" x="66" y="670" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="start" letter-spacing="0">index = 4 − skip[4] = 0</text>
+<text xml:space="preserve" class="sans" x="66" y="707" font-size="20" font-weight="400" fill="#D6E5EF" text-anchor="start" letter-spacing="0">Both directions cross the run in one jump, regardless of its length.</text>
+</g>
+<text xml:space="preserve" class="mono" x="40" y="302" font-size="20" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="1.1">G0</text>
+<text xml:space="preserve" class="mono" x="882" y="302" font-size="16" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="1.1">G1  /  FIRST 4 SLOTS</text>
+<text xml:space="preserve" class="mono" x="150.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<text xml:space="preserve" class="mono" x="228.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">1</text>
+<text xml:space="preserve" class="mono" x="306.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">2</text>
+<text xml:space="preserve" class="mono" x="384.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">3</text>
+<text xml:space="preserve" class="mono" x="462.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">4</text>
+<text xml:space="preserve" class="mono" x="540.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">5</text>
+<text xml:space="preserve" class="mono" x="618.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">6</text>
+<text xml:space="preserve" class="mono" x="696.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">7</text>
+<text xml:space="preserve" class="mono" x="913.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<text xml:space="preserve" class="mono" x="983.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">1</text>
+<text xml:space="preserve" class="mono" x="1053.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">2</text>
+<text xml:space="preserve" class="mono" x="1123.0" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">3</text>
+<text xml:space="preserve" class="mono" x="40" y="395" font-size="20" font-weight="700" fill="#10283D" text-anchor="start" letter-spacing="0">slot</text>
+<text xml:space="preserve" class="mono" x="40" y="460" font-size="20" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="0">skip</text>
+<rect x="114.0" y="354" width="72" height="64" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="150.0" y="395.0" font-size="28" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">A</text>
+<rect x="192.0" y="354" width="72" height="64" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M222.0 386.0 L234.0 386.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="270.0" y="354" width="72" height="64" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M300.0 386.0 L312.0 386.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="348.0" y="354" width="72" height="64" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M378.0 386.0 L390.0 386.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="426.0" y="354" width="72" height="64" rx="5" fill="url(#vacant)" stroke="#EDAC57" stroke-width="1.5"/>
+<path d="M456.0 386.0 L468.0 386.0" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="504.0" y="354" width="72" height="64" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="540.0" y="395.0" font-size="28" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">F</text>
+<rect x="582.0" y="354" width="72" height="64" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="618.0" y="395.0" font-size="28" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">G</text>
+<rect x="660.0" y="354" width="72" height="64" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="696.0" y="395.0" font-size="28" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">H</text>
+<rect x="114" y="429" width="72" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="150.0" y="459.5" font-size="23" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="192" y="429" width="72" height="45" rx="4" fill="#954500" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="228.0" y="459.5" font-size="23" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">4</text>
+<rect x="270" y="429" width="72" height="45" rx="4" fill="#FFF0D5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="306.0" y="459.5" font-size="23" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">2</text>
+<rect x="348" y="429" width="72" height="45" rx="4" fill="#FFF0D5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="384.0" y="459.5" font-size="23" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">1</text>
+<rect x="426" y="429" width="72" height="45" rx="4" fill="#954500" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="462.0" y="459.5" font-size="23" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">4</text>
+<rect x="504" y="429" width="72" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="540.0" y="459.5" font-size="23" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="582" y="429" width="72" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="618.0" y="459.5" font-size="23" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="660" y="429" width="72" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="696.0" y="459.5" font-size="23" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="881.0" y="354" width="64" height="64" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="913.0" y="395.0" font-size="28" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">I</text>
+<rect x="951.0" y="354" width="64" height="64" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="983.0" y="395.0" font-size="28" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">J</text>
+<rect x="1021.0" y="354" width="64" height="64" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1053.0" y="395.0" font-size="28" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">K</text>
+<rect x="1091.0" y="354" width="64" height="64" rx="5" fill="#ECF2F5" stroke="#A9BDC9" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="881" y="429" width="64" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="913.0" y="459.5" font-size="23" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="951" y="429" width="64" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="983.0" y="459.5" font-size="23" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="1021" y="429" width="64" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1053.0" y="459.5" font-size="23" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<rect x="1091" y="429" width="64" height="45" rx="4" fill="#ECF2F5" stroke="none" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="1123.0" y="459.5" font-size="23" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<text xml:space="preserve" class="mono" x="764" y="342" font-size="17" font-weight="400" fill="#516A7A" text-anchor="middle" letter-spacing="0">8</text>
+<rect x="740" y="429" width="48" height="45" rx="4" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="764" y="460" font-size="22" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">0</text>
+<text xml:space="preserve" class="mono" x="764" y="498" font-size="16" font-weight="700" fill="#516A7A" text-anchor="middle" letter-spacing="0">sentinel</text>
+<path d="M750 386 L862 386" fill="none" stroke="#516A7A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M862 386 l-9.0 -5.13 l-0.0 10.26 Z" fill="#516A7A" stroke="#516A7A" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<g class="at-11-34">
+<rect x="192" y="429" width="72" height="45" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+<path d="M150 321 v-33 H540 v33" fill="none" stroke="#234AC0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M540 321 l5.13 -9.0 l-10.26 0.0 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="345" y="315" font-size="20" font-weight="700" fill="#234AC0" text-anchor="middle" letter-spacing="0">+4</text>
+</g>
+<g class="at-76-100">
+<rect x="426" y="429" width="72" height="45" rx="7" fill="none" stroke="#00675F" stroke-width="3.5"/>
+<path d="M540 321 v-33 H150 v33" fill="none" stroke="#00675F" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M150 321 l5.13 -9.0 l-10.26 0.0 Z" fill="#00675F" stroke="#00675F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="mono" x="345" y="315" font-size="20" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">−4</text>
+</g>
+<g class="at-47-61">
+<rect x="740" y="429" width="48" height="45" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+<rect x="881" y="429" width="64" height="45" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+<path d="M750 386 L862 386" fill="none" stroke="#234AC0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M862 386 l-9.0 -5.13 l-0.0 10.26 Z" fill="#234AC0" stroke="#234AC0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g class="at-0-76">
+<g id="forward-cursor">
+<circle cx="150" cy="350" r="8" fill="#234AC0" stroke="white" stroke-width="2"/>
+</g>
+</g>
+<g class="at-76-100">
+<g id="reverse-cursor">
+<circle cx="150" cy="350" r="8" fill="#00675F" stroke="white" stroke-width="2"/>
+</g>
+</g>
+<g class="at-0-23">
+<rect x="114" y="354" width="72" height="64" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+</g>
+<g class="at-28-35">
+<rect x="504" y="354" width="72" height="64" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+</g>
+<g class="at-37-41">
+<rect x="582" y="354" width="72" height="64" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+</g>
+<g class="at-43-53">
+<rect x="660" y="354" width="72" height="64" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+</g>
+<g class="at-57-62">
+<rect x="881" y="354" width="64" height="64" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+</g>
+<g class="at-64-67">
+<rect x="951" y="354" width="64" height="64" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+</g>
+<g class="at-69-76">
+<rect x="1021" y="354" width="64" height="64" rx="7" fill="none" stroke="#234AC0" stroke-width="3.5"/>
+</g>
+<g class="at-76-88">
+<rect x="504" y="354" width="72" height="64" rx="7" fill="none" stroke="#00675F" stroke-width="3.5"/>
+</g>
+<g class="at-93-100">
+<rect x="114" y="354" width="72" height="64" rx="7" fill="none" stroke="#00675F" stroke-width="3.5"/>
+</g>
+<g class="at-0-76">
+<text xml:space="preserve" class="mono" x="40" y="553" font-size="16" font-weight="700" fill="#516A7A" text-anchor="start" letter-spacing="1.1">VISIT ORDER</text>
+<rect x="212" y="519" width="61" height="52" rx="6" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5"/>
+<g class="at-0-100">
+<rect x="212" y="519" width="61" height="52" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="242.5" y="553.0" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">A</text>
+</g>
+<rect x="284" y="519" width="61" height="52" rx="6" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5"/>
+<g class="at-28-100">
+<rect x="284" y="519" width="61" height="52" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="314.5" y="553.0" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">F</text>
+</g>
+<rect x="356" y="519" width="61" height="52" rx="6" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5"/>
+<g class="at-37-100">
+<rect x="356" y="519" width="61" height="52" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="386.5" y="553.0" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">G</text>
+</g>
+<rect x="428" y="519" width="61" height="52" rx="6" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5"/>
+<g class="at-43-100">
+<rect x="428" y="519" width="61" height="52" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="458.5" y="553.0" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">H</text>
+</g>
+<rect x="500" y="519" width="61" height="52" rx="6" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5"/>
+<g class="at-57-100">
+<rect x="500" y="519" width="61" height="52" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="530.5" y="553.0" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">I</text>
+</g>
+<rect x="572" y="519" width="61" height="52" rx="6" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5"/>
+<g class="at-64-100">
+<rect x="572" y="519" width="61" height="52" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="602.5" y="553.0" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">J</text>
+</g>
+<rect x="644" y="519" width="61" height="52" rx="6" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5"/>
+<g class="at-69-100">
+<rect x="644" y="519" width="61" height="52" rx="5" fill="#234AC0" stroke="#234AC0" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="674.5" y="553.0" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">K</text>
+</g>
+<g class="at-0-11">
+<text xml:space="preserve" class="mono" x="816" y="553" font-size="22" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">7 values</text>
+</g>
+<g class="at-11-28">
+<text xml:space="preserve" class="mono" x="816" y="553" font-size="22" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">skip[1] = 4</text>
+</g>
+<g class="at-28-47">
+<text xml:space="preserve" class="mono" x="816" y="553" font-size="22" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">F → G → H</text>
+</g>
+<g class="at-47-61">
+<text xml:space="preserve" class="mono" x="816" y="553" font-size="22" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">G0 → G1</text>
+</g>
+<g class="at-61-69">
+<text xml:space="preserve" class="mono" x="816" y="553" font-size="22" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">G1[0..3]</text>
+</g>
+<g class="at-69-100">
+<text xml:space="preserve" class="mono" x="816" y="553" font-size="22" font-weight="700" fill="#234AC0" text-anchor="start" letter-spacing="0">end of range</text>
+</g>
+</g>
+<g class="at-76-100">
+<text xml:space="preserve" class="mono" x="40" y="553" font-size="16" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="1.1">REVERSE STEP</text>
+<rect x="234" y="519" width="61" height="52" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="264.5" y="553.0" font-size="25" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">F</text>
+<path d="M313 545 L404 545" fill="none" stroke="#00675F" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M404 545 l-9.0 -5.13 l-0.0 10.26 Z" fill="#00675F" stroke="#00675F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="422" y="519" width="61" height="52" rx="6" fill="#ECF2F5" stroke="#C8D5DD" stroke-width="1.5"/>
+<g class="at-93-100">
+<rect x="422" y="519" width="61" height="52" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
+<text xml:space="preserve" class="mono" x="452.5" y="553.0" font-size="25" font-weight="700" fill="#00675F" text-anchor="middle" letter-spacing="0">A</text>
+</g>
+<text xml:space="preserve" class="mono" x="556" y="553" font-size="22" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="0">G0[5] → G0[0]</text>
+</g>
+</g>
+<g id="controls" display="none">
+<a id="pause" href="#paused" aria-label="Pause animation">
+<rect width="1200" height="760" fill="transparent" pointer-events="all"/>
+<text xml:space="preserve" class="mono" x="613" y="47" font-size="17" font-weight="700" fill="#234AC0" text-anchor="middle" letter-spacing="0">Click to pause</text>
+</a>
+<a id="resume" href="#playing" aria-label="Resume animation">
+<rect width="1200" height="760" fill="transparent" pointer-events="all"/>
+<text xml:space="preserve" class="mono" x="613" y="47" font-size="17" font-weight="700" fill="#234AC0" text-anchor="middle" letter-spacing="0">Paused   /   Click to resume</text>
+</a>
+</g>
+</svg>

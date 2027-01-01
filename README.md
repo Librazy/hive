@@ -4,7 +4,9 @@
 
 A Rust port of [`plf::hive`](https://github.com/mattreecebentley/plf_hive), the bucket-based unordered container proposed as `std::hive` in [P0447](https://wg21.link/p0447).
 
-`Hive<T>` stores elements across multiple memory blocks and tracks erased slots via a skipfield. Insertions reuse erased slots, so element addresses remain stable across insertions and across erasure of other elements. Operations that explicitly compact or reshape blocks may invalidate pointers. This makes `Hive` well-suited for object pools, entity-component systems, particle systems, and workloads that need stable references with frequent insertion and erasure.
+`Hive<T>` stores elements in a doubly linked list of groups. Each group holds a fixed number of contiguous slots and a skipfield that tracks erasures. Inserting values and erasing other values preserve the addresses of surviving elements. Compaction can invalidate pointers. This makes `Hive` well-suited for object pools, entity-component systems, particle systems, and workloads that need stable references with frequent insertion and erasure.
+
+The [visual guide](docs/diagrams/README.md) shows how groups link together, how a particle pool reuses them, and how individual operations work.
 
 ## Getting Started
 
@@ -61,7 +63,7 @@ owner enforces pinning for `!Unpin` values through destruction.
 | Insert, extend, reserve, trim unused capacity | Live slots stay in place |
 | Erase, retain, deduplicate | Removed values are destroyed. Survivors stay in place |
 | Clear, assign, drop | Original values are destroyed |
-| Splice | Source blocks and their live slots transfer to the destination |
+| Splice | Source groups and their live slots transfer to the destination |
 | Sort | Slot addresses survive. Values can move to scratch storage and return in different slots |
 | Reshape, shrink to fit | If compaction occurs, it moves all live elements and invalidates their old pointers |
 
@@ -96,16 +98,16 @@ The stable and pinned views restrict access to protect outstanding handles.
 
 - **Stable addresses** — inserting and erasing other elements preserves live slot addresses. See [stability rules](#stability-rules) for raw access and compaction.
 - **Amortized O(1) insertion** — vacant slots are reused.
-- **Address lookup and targeted erasure** — the search alternates between successors and predecessors of a cached block. A target `d` blocks away takes at most `2d + 1` block checks. Without a hint the search starts at the head. A miss checks each active block at most once.
+- **Address lookup and targeted erasure** — the search alternates between successors and predecessors of a cached group. A target `d` links away takes at most `2d + 1` group checks. Without a hint the search starts at the head. A miss checks each active group at most once.
 - **Bidirectional iteration** — `iter`, `iter_mut`, and `IntoIterator`.
-- **Iterator jumps** — `nth` and `nth_back` skip whole blocks using live counts. Consuming iterators drop skipped values in order when `T` needs destruction.
+- **Iterator jumps** — `nth` and `nth_back` skip whole groups using live counts. Consuming iterators drop skipped values in order when `T` needs destruction.
 - **In-place construction** — `insert_with_uninit_raw` and `insert_with_uninit_raw_mut` using `MaybeUninit`.
 - **Bulk operations** — `insert_many`, `assign`, `assign_from_iter`, `Extend`, `FromIterator`.
 - **Stable sorting** — `sort` and `sort_by` keep occupied slot addresses stable while rearranging their values. A `sort_by` comparator should access elements through its arguments, which may refer to temporary scratch storage.
 - **Retain and deduplicate** — `retain`, `retain_mut`, `unique`, `unique_by`.
-- **Group splice** — `splice` transfers compatible source blocks without moving elements.
+- **Group splice** — `splice` transfers compatible source groups without moving elements.
 - **Capacity management** — `reserve`, `trim_capacity`, `trim_capacity_to`, `shrink_to_fit`.
-- **Block limits** — configure minimum and maximum block sizes via `BlockCapacityLimits`; reshape at runtime.
+- **Group capacity** — set the minimum and maximum slots per group with `BlockCapacityLimits` and adjust them at runtime with `reshape`.
 - **Checked address lookup** — `get_raw`, `get_raw_mut`, `iter_from_raw` and `iter_mut_from_raw` accept arbitrary raw pointers and return `None` on a miss.
 - **`no_std` compatible** — with `default-features = false`.
 
@@ -122,9 +124,9 @@ Foreign code must respect the hive borrow and avoid conflicting access.
 ## Toolchain support
 
 Builds on stable Rust by default. Shared, mutable and consuming iterators
-process whole blocks in `fold`, including through `for_each` and `map(...).sum()`.
+process whole groups in `fold`, including through `for_each` and `map(...).sum()`.
 For example, `iter().skip(n).fold(...)` uses `nth` to jump over the prefix
-and scans the remaining blocks. Consuming iterators still drop skipped values
+and scans the remaining groups. Consuming iterators still drop skipped values
 in order when needed.
 
 Hive also specializes `try_fold` and thus `try_for_each` when the compiler
@@ -133,7 +135,7 @@ after the item that stopped the fold.
 
 If you restrict nightly features with Cargo's `-Zallow-features` and the
 allowlist excludes `try_trait_v2`, set `HIVE_DISABLE_OPTIMIZED_TRAVERSAL=1`
-to disable the `try_fold` override. Block-wise `fold` remains available.
+to disable the `try_fold` override. The optimized `fold` still processes one group at a time.
 
 ## Crate Features
 
@@ -173,9 +175,9 @@ probe already respects restrictions passed through `RUSTFLAGS`.
 ## Differences from the C++ API
 
 - `reserve(additional)` follows Rust collection semantics (additional capacity), not C++ total-capacity semantics.
-- `splice` returns `Result<(), IncompatibleSplice>` instead of throwing when source block capacities are incompatible with the destination limits.
+- `splice` returns `Result<(), IncompatibleSplice>` instead of throwing when source group capacities are incompatible with the destination limits.
 - No public C++-style iterator handle with ordering comparisons.
-- Use `nth` or `nth_back` to skip and yield a value. To measure distance to the end from a live pointer, `iter_from_raw` and `iter_mut_from_raw` compute the remaining length (including that slot) using block counts. Once constructed, the iterator reports `len()` in constant time.
+- Use `nth` or `nth_back` to skip and yield a value. To measure distance to the end from a live pointer, `iter_from_raw` and `iter_mut_from_raw` compute the remaining length (including that slot) using each group's live count. Once constructed, the iterator reports `len()` in constant time.
 - Range erasure by iterator pair and `merge` are not currently exposed.
 
 ## Benchmarks
