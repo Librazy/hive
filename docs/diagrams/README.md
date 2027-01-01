@@ -38,10 +38,13 @@ slots so the pictures stay small. Diagram 5 uses a separate five-group
 example. Diagrams 6 and 7 return to the state after erasing D in diagram 2.
 
 Diagrams 2–5 loop through the operations. Each mark on the progress bar
-starts a new step. Use **Open animation** below an image to pause or resume
-it with a click. **Static overview** shows the reference tables and notes.
-The embedded diagrams also select that view when you prefer reduced motion.
-In a local checkout, open the SVG directly or append `#still` to its URL.
+starts a new step. The **Open animation** and **Static overview** links
+show the version on `main`. Click a standalone animation to pause or resume.
+The static view includes reference tables and notes. Embedded diagrams
+select that view when you prefer reduced motion.
+
+To inspect another revision, open the embedded image in a new tab or
+open the SVG from your checkout. Append `#still` to its URL for the static view.
 
 ## 1. Storage
 
@@ -61,7 +64,7 @@ past the last slot.
   <img src="02-erasure.svg" alt="Erasing D joins runs of lengths two and one. The new four-slot run has one free-list node at index 1.">
 </picture>
 
-[Open animation](02-erasure.svg?raw=1) · [Static overview](02-erasure.svg?raw=1#still)
+[Open animation](https://raw.githubusercontent.com/Librazy/hive/main/docs/diagrams/02-erasure.svg) · [Static overview](https://raw.githubusercontent.com/Librazy/hive/main/docs/diagrams/02-erasure.svg#still)
 
 Each group with holes belongs to a second doubly linked list. Within a
 group, the first slot of each erased run stores its [free-list links](../../src/free_list.rs)
@@ -87,7 +90,7 @@ Erasing the last live value in a group sends the group to the reserve list.
   <img src="03-iteration.svg" alt="The cursor jumps from A to F, crosses from H to I in the next group, and stops at K. A reverse step from F jumps back to A.">
 </picture>
 
-[Open animation](03-iteration.svg?raw=1) · [Static overview](03-iteration.svg?raw=1#still)
+[Open animation](https://raw.githubusercontent.com/Librazy/hive/main/docs/diagrams/03-iteration.svg) · [Static overview](https://raw.githubusercontent.com/Librazy/hive/main/docs/diagrams/03-iteration.svg#still)
 
 Hive caches a [cursor](../../src/skipfield.rs) named `begin`, so `iter()`
 starts in O(1). For example, if we also erased A, `begin` would jump over
@@ -114,7 +117,7 @@ The [iterator's fold](../../src/iter.rs) chooses a path per group.
   <img src="04-insertion.svg" alt="X takes slot 1. Y, Z and W fill the rest of the run, then L extends the tail.">
 </picture>
 
-[Open animation](04-insertion.svg?raw=1) · [Static overview](04-insertion.svg?raw=1#still)
+[Open animation](https://raw.githubusercontent.com/Librazy/hive/main/docs/diagrams/04-insertion.svg) · [Static overview](https://raw.githubusercontent.com/Librazy/hive/main/docs/diagrams/04-insertion.svg#still)
 
 [Insertion](../../src/hive.rs) takes amortized constant time per value.
 The bulk path saves the next free-list link before writing over it. If the
@@ -129,7 +132,7 @@ allocates a new one.
   <img src="05-lookup.svg" alt="Address lookup probes groups around a cached hint, then checks slot boundaries and occupancy. B and X occupy the same address at different times.">
 </picture>
 
-[Open animation](05-lookup.svg?raw=1) · [Static overview](05-lookup.svg?raw=1#still)
+[Open animation](https://raw.githubusercontent.com/Librazy/hive/main/docs/diagrams/05-lookup.svg) · [Static overview](https://raw.githubusercontent.com/Librazy/hive/main/docs/diagrams/05-lookup.svg#still)
 
 This **separate example** starts with five full groups. Their allocations
 can occur in any address order, so comparing `p` with G2's base cannot tell
