@@ -97,8 +97,8 @@ impl BlockCapacityLimits {
 ///
 /// `Hive<T>` supports amortized O(1) insertion, immediate slot reuse and
 /// bidirectional iteration. Targeted erasure may scan the group list to find
-/// the slot. This is a Rust port of the C++
-/// `plf::hive` container proposed as `std::hive` in [P0447](https://wg21.link/p0447).
+/// the slot. This is a Rust port of the C++ `plf::hive` container, which
+/// C++26 standardizes as `std::hive` ([P0447](https://wg21.link/p0447)).
 ///
 /// # Type parameters
 ///

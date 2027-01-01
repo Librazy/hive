@@ -1,5 +1,6 @@
-//! A Rust port of `plf::hive`, the bucket-based unordered container proposed
-//! as `std::hive` in [P0447](https://wg21.link/p0447).
+//! A Rust port of the C++ `plf::hive` container, a bucket-based unordered
+//! collection standardized in C++26 as `std::hive`
+//! ([P0447](https://wg21.link/p0447)).
 //!
 //! [`Hive<T>`] stores elements across multiple memory blocks and tracks erased
 //! slots via a skipfield. Insertions reuse erased slots, so element addresses
