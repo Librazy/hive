@@ -1626,101 +1626,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         self.finish_erase(slot.group, index);
     }
 
-    // Each pointer identifies a distinct live slot in traversal order.
-    unsafe fn erase_selected(&mut self, mut selected: &[*mut T]) {
-        while let Some(&ptr) = selected.first() {
-            let (group, index) = self.find_occupied_slot(ptr).expect("element is not live");
-            let gp = group.as_ptr();
-            let count = (*gp).active_count as usize;
-            // If the count-th selected pointer is still in this group, all
-            // of its live slots are selected, including across existing holes.
-            if selected.len() >= count && (*gp).contains_address(selected[count - 1].cast()) {
-                self.drop_selected(group, &selected[..count]);
-                self.len -= count;
-                // Keep the counts for Group::reset, as clear does.
-                self.finish_group_erase(group, false);
-                selected = &selected[count..];
-            } else {
-                // A partially selected group stays active throughout this loop.
-                let constructed = (*gp).constructed;
-                let stride = Group::<T, A>::SLOT_SIZE;
-                let mut index = index;
-                loop {
-                    // Even the address after the last constructed slot is
-                    // within this group's allocation (the skipfield follows).
-                    // A selected pointer at that address must be a live slot
-                    // in this group.
-                    let length = if selected
-                        .get(1)
-                        .is_some_and(|next| next.addr() == selected[0].addr() + stride)
-                    {
-                        let start = selected[0].addr();
-                        let max = selected.len().min(usize::from(constructed - index));
-                        let mut length = 2;
-                        while length < max && selected[length].addr() == start + length * stride {
-                            length += 1;
-                        }
-                        self.drop_selected(group, &selected[..length]);
-                        self.finish_range_erase(group, index, length as u16);
-                        length
-                    } else {
-                        self.erase_slot(group, index);
-                        1
-                    };
-                    selected = &selected[length..];
-                    let Some(&next) = selected.first() else { break };
-                    if !(*gp).contains_address(next.cast()) {
-                        break;
-                    }
-                    index = Self::selected_index(group, next);
-                }
-            }
-        }
-    }
-
     // The pointer belongs to an occupied slot in group. Only its address is
     // needed, so the slot may already have been dropped or be uninitialized.
     unsafe fn selected_index(group: NonNull<Group<T, A>>, ptr: *mut T) -> u16 {
         let offset = ptr.addr() - (*group.as_ptr()).elements_base().addr();
         (offset / Group::<T, A>::SLOT_SIZE) as u16
-    }
-
-    // Drop values from one group. The caller commits erasure on success.
-    unsafe fn drop_selected(&mut self, group: NonNull<Group<T, A>>, slots: &[*mut T]) {
-        if !needs_drop::<T>() {
-            return;
-        }
-
-        struct DropProgress<'a, T, A: Allocator + Clone> {
-            hive: &'a mut Hive<T, A>,
-            group: NonNull<Group<T, A>>,
-            slots: &'a [*mut T],
-            visited: usize,
-        }
-
-        impl<T, A: Allocator + Clone> Drop for DropProgress<'_, T, A> {
-            fn drop(&mut self) {
-                for &ptr in &self.slots[..self.visited] {
-                    unsafe {
-                        let index = Hive::selected_index(self.group, ptr);
-                        self.hive.finish_erase(self.group, index);
-                    }
-                }
-            }
-        }
-
-        let mut progress = DropProgress {
-            hive: self,
-            group,
-            slots,
-            visited: 0,
-        };
-        for &ptr in slots {
-            let index = Self::selected_index(group, ptr);
-            progress.visited += 1;
-            (*group.as_ptr()).element_ptr_mut(index).drop_in_place();
-        }
-        core::mem::forget(progress);
     }
 
     // Commit a contiguous range of destroyed slots in a group that remains live.
@@ -1876,7 +1786,12 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 
     /// Keeps only the elements for which `f` returns `true`.
     ///
-    /// All other elements are erased. This is an O(n) operation.
+    /// Visits elements in iteration order in O(n) time without allocating.
+    /// Each rejected value is dropped in place before the next call to `f`.
+    ///
+    /// If the predicate panics, earlier rejections stay erased and the current
+    /// element remains. If a destructor panics, its element is erased too.
+    /// In either case, unvisited elements remain in their original slots.
     ///
     /// # Examples
     ///
@@ -1897,9 +1812,11 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
 
     /// Visits each element in iteration order and keeps it if `f` returns true.
     ///
-    /// Surviving elements stay in their original slots. If the predicate panics,
-    /// mutations already made are preserved. The current and unvisited elements
-    /// remain in the hive.
+    /// Like [`retain`](Hive::retain), this drops rejected elements in place
+    /// without allocating. If the predicate panics, mutations are preserved,
+    /// earlier rejections stay erased and the current element remains. A
+    /// panicking destructor still removes its element. Unvisited elements stay
+    /// in their original slots.
     ///
     /// ```
     /// let mut h: hive::Hive<_> = (1..=3).collect();
@@ -1913,21 +1830,115 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     }
 
     fn retain_by(&mut self, mut keep: impl FnMut(*mut T) -> bool) {
-        let mut to_erase: alloc::vec::Vec<*mut T> = alloc::vec::Vec::new();
-        unsafe {
-            let mut cur = self.begin;
-            let count = self.len;
-            for i in 0..count {
-                let elem_ptr = cur.element.cast_mut();
-                if !keep(elem_ptr) {
-                    to_erase.push(elem_ptr);
-                }
-                if i + 1 < count {
-                    cur = cur.advance_forward();
+        let mut current = self.head;
+        while let Some(group) = current {
+            // SAFETY: Save the link before the guard can retire this group.
+            // Committing a run never changes the slots after the next survivor.
+            unsafe {
+                let gp = group.as_ptr();
+                current = (*gp).next;
+                let count = (*gp).active_count;
+                let dense = count == (*gp).constructed;
+                let mut rejected = Rejected {
+                    hive: self,
+                    group,
+                    dense,
+                    first: 0,
+                    count: 0,
+                };
+                let mut visit = |index| {
+                    let ptr = (*gp).element_ptr_mut(index);
+                    if keep(ptr) {
+                        if rejected.count != 0 {
+                            rejected.commit();
+                        }
+                    } else {
+                        if rejected.count == 0 {
+                            rejected.first = index;
+                        }
+                        // Include a panicking destructor, but never a slot
+                        // whose predicate has not yet returned.
+                        rejected.count += 1;
+                        ptr.drop_in_place();
+                    }
+                };
+                if dense {
+                    for index in 0..count {
+                        visit(index);
+                    }
+                } else {
+                    let mut index = 0;
+                    for _ in 0..count {
+                        index += usize::from((*gp).skipfield_at(index));
+                        visit(index as u16);
+                        index += 1;
+                    }
                 }
             }
         }
-        unsafe { self.erase_selected(&to_erase) };
+    }
+}
+
+// A run of rejected values in iteration order, possibly spanning old holes.
+// Destructors run immediately. Only the metadata waits for a survivor, the
+// group boundary or unwinding, so an entire group can be detached at once.
+struct Rejected<'a, T, A: Allocator + Clone> {
+    hive: &'a mut Hive<T, A>,
+    group: NonNull<Group<T, A>>,
+    dense: bool,
+    first: u16,
+    count: u16,
+}
+
+impl<T, A: Allocator + Clone> Drop for Rejected<'_, T, A> {
+    fn drop(&mut self) {
+        if self.count != 0 {
+            // SAFETY: Every counted slot has finished dropping, even on unwind.
+            unsafe { self.commit() };
+        }
+    }
+}
+
+impl<T, A: Allocator + Clone> Rejected<'_, T, A> {
+    // The next count live slots starting at first have been destroyed.
+    unsafe fn commit(&mut self) {
+        let group = self.group;
+        let mut remaining = core::mem::take(&mut self.count);
+        if remaining == (*group.as_ptr()).active_count {
+            // Preserve the original counts for Group::reset.
+            self.hive.len -= usize::from(remaining);
+            self.hive.finish_group_erase(group, false);
+            return;
+        }
+
+        let mut index = self.first;
+        loop {
+            // Dense on entry means no old holes in the uncommitted suffix.
+            // Otherwise split at each hole, saving its length before erasure
+            // merges it into the free list.
+            let mut len = remaining;
+            let mut gap = 0;
+            if !self.dense {
+                len = 1;
+                while len < remaining {
+                    gap = (*group.as_ptr()).skipfield_at(usize::from(index + len));
+                    if gap != 0 {
+                        break;
+                    }
+                    len += 1;
+                }
+            }
+            if len == 1 {
+                self.hive.finish_erase(group, index);
+            } else {
+                self.hive.finish_range_erase(group, index, len);
+            }
+            remaining -= len;
+            if remaining == 0 {
+                break;
+            }
+            index += len + gap;
+        }
     }
 }
 
@@ -2257,7 +2268,8 @@ impl<T: PartialEq, A: Allocator + Clone> Hive<T, A> {
     ///
     /// Returns the number of elements erased. The hive **must** be sorted (see
     /// [`sort`](Hive::sort)) before calling `unique`, or behavior is
-    /// unspecified.
+    /// unspecified. See [`unique_by`](Hive::unique_by) for allocation and
+    /// panic behavior.
     ///
     /// # Examples
     ///
@@ -2280,7 +2292,13 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// Removes consecutive duplicates using a custom equality predicate.
     ///
     /// Returns the number of elements erased. Like [`unique`](Hive::unique),
-    /// this requires a sorted hive.
+    /// this requires a sorted hive. Each element after the first is compared
+    /// with the last survivor. Duplicates are dropped in place immediately,
+    /// without allocating.
+    ///
+    /// If comparison panics, earlier duplicates stay erased and the current
+    /// element remains. A panicking destructor still removes its element.
+    /// Unvisited elements remain in their original slots.
     ///
     /// # Examples
     ///
@@ -2301,29 +2319,20 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             return 0;
         }
 
-        let mut to_erase: alloc::vec::Vec<*mut T> = alloc::vec::Vec::new();
-        unsafe {
-            let mut prev = self.begin;
-            let mut cur = prev.advance_forward();
-            let original_len = self.len;
-            for i in 1..original_len {
-                let current_ptr = cur.element.cast_mut();
-
-                if same_bucket(&*prev.element, &*current_ptr) {
-                    to_erase.push(current_ptr);
-                } else {
-                    prev = cur;
-                }
-
-                if i + 1 < original_len {
-                    cur = cur.advance_forward();
+        let original_len = self.len;
+        let mut previous: Option<*mut T> = None;
+        self.retain_by(|current| {
+            if let Some(prev) = previous {
+                // SAFETY: The last survivor stays in its slot across holes
+                // and group retirements. The current slot is live and distinct.
+                if unsafe { same_bucket(&*prev, &*current) } {
+                    return false;
                 }
             }
-        }
-
-        let removed = to_erase.len();
-        unsafe { self.erase_selected(&to_erase) };
-        removed
+            previous = Some(current);
+            true
+        });
+        original_len - self.len
     }
 }
 
@@ -2677,6 +2686,8 @@ mod tests {
         let mut hive = Hive::<u8>::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
         hive.extend(0..12);
         let tail = hive.tail.unwrap();
+        // Filtering no longer performs the lookup that used to seed this hint.
+        hive.lookup_hint.set(unsafe { tail.as_ref().prev });
         hive.retain(|x| !(4..8).contains(x));
         assert_eq!(hive.lookup_hint.get(), Some(tail));
         assert!(hive.iter().copied().eq([0, 1, 2, 3, 8, 9, 10, 11]));
@@ -2686,6 +2697,8 @@ mod tests {
     fn unique_advances_hint_past_a_group_of_duplicates() {
         let mut hive = Hive::<u32>::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
         hive.extend([0, 1, 2, 3, 3, 3, 3, 3, 4, 5]);
+        hive.lookup_hint
+            .set(unsafe { hive.head.unwrap().as_ref().next });
         assert_eq!(hive.unique(), 4);
         assert_eq!(hive.lookup_hint.get(), hive.tail);
         assert!(hive.iter().copied().eq(0..6));

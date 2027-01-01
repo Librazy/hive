@@ -2142,27 +2142,26 @@ fn safe_insertions_borrow_the_new_value() {
 }
 
 #[test]
-fn retain_mut_defers_erasure_until_all_predicates_return() {
-    let mut h = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
-    h.extend(0..13);
-    h.retain(|x| !matches!(*x, 2 | 9));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+fn retain_mut_keeps_mutations_and_commits_rejections_on_panic() {
+    for holes in [&[][..], &[2, 5][..]] {
+        let mut h = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+        h.extend(0..13);
+        h.retain(|x| !holes.contains(x));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            h.retain_mut(|x| {
+                *x += 100;
+                assert_ne!(*x, 107);
+                *x == 101
+            });
+        }));
+        assert!(result.is_err());
+        assert!(h.iter().copied().eq([101, 107, 8, 9, 10, 11, 12]));
         h.retain_mut(|x| {
-            *x += 100;
-            assert_ne!(*x, 105);
-            false
+            *x *= 2;
+            *x < 100
         });
-    }));
-    assert!(result.is_err());
-    assert!(h
-        .iter()
-        .copied()
-        .eq([100, 101, 103, 104, 105, 6, 7, 8, 10, 11, 12]));
-    h.retain_mut(|x| {
-        *x *= 2;
-        *x < 100
-    });
-    assert!(h.iter().copied().eq([12, 14, 16, 20, 22, 24]));
+        assert!(h.iter().copied().eq([16, 18, 20, 22, 24]));
+    }
 }
 
 #[cfg(feature = "pin-init")]

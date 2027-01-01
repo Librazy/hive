@@ -478,7 +478,7 @@ class ComparisonTests(unittest.TestCase):
             for op in ("retain", "mutate", "unique"):
                 row = cases[f"filter_{op}_{removal}"]
                 self.assertEqual((row["operations"], row["live_after"]), (8192, kept))
-                self.assertLessEqual(row["scratch_peak"], row["scratch_bytes"])
+                self.assertEqual((row["hive_allocs"], row["scratch_allocs"]), (0, 0))
         lines = study.tables(dict(allocations=dict(base=cases, candidate=cases),
                                   summary={"filter_retain_dense": {}}))
         storage = cases["filter_retain_dense"]["setup_live"]

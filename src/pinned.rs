@@ -242,13 +242,15 @@ impl<T, A: StaticAllocator + Clone> PinnedHive<T, A> {
     }
 
     /// Keeps values matching the predicate, destroying the others in place.
+    /// See [`Hive::retain`] for the order of destruction and panic behavior.
     pub fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
         self.hive.retain(keep)
     }
 
     /// Visits each value with pinned mutable access and destroys rejected
-    /// values in place. If the predicate panics, the current and unvisited
-    /// values remain pinned. See [`Hive::retain_mut`].
+    /// values in place. If the predicate panics, earlier rejections stay
+    /// erased and the current and unvisited values remain pinned.
+    /// See [`Hive::retain_mut`].
     pub fn retain_pin_mut(&mut self, mut keep: impl FnMut(Pin<&mut T>) -> bool) {
         // SAFETY: retain_mut visits each slot exclusively and erases in place.
         self.hive
