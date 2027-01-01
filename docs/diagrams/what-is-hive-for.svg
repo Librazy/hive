@@ -195,10 +195,8 @@
 <g id="bypass">
 <path d="M219.5 450 L219.5 491" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M219.5 491 l5.13 -9.0 l-10.26 0.0 Z" fill="#954500" stroke="#954500" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M290.5 446 L290.5 496" fill="none" stroke="#00675F" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5"/>
 <path d="M1010 450 L1010 491" fill="none" stroke="#C8D5DD" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M1010 491 l5.13 -9.0 l-10.26 0.0 Z" fill="#C8D5DD" stroke="#C8D5DD" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-<text xml:space="preserve" class="sans" x="600" y="479" font-size="22" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">B, D, E and F expire. Hive unlinks the empty G1.</text>
 <rect x="40" y="502" width="300" height="74" rx="10" fill="#FFFFFF" stroke="#C8D5DD" stroke-width="2"/>
 <text xml:space="preserve" class="mono" x="80" y="547" font-size="22" font-weight="700" fill="#10283D" text-anchor="middle" letter-spacing="0">G0</text>
 <rect x="116" y="514" width="65" height="50" rx="5" fill="#D0F1E8" stroke="#63B7A8" stroke-width="1.5"/>
@@ -224,6 +222,20 @@
 </g>
 <path d="M40 604 L1160 604" fill="none" stroke="#C8D5DD" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <g id="reserve">
+<path d="M290.5 446 L290.5 496" fill="none" stroke="#00675F" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5"/>
+<circle cx="290.5" cy="447" r="4" fill="#00675F"/>
+<circle cx="290.5" cy="495" r="4" fill="#00675F"/>
+<text xml:space="preserve" class="sans" x="307" y="477" font-size="17" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="0">same address</text>
+<text xml:space="preserve" class="sans" x="616" y="477" font-size="21" font-weight="700" fill="#954500" text-anchor="middle" letter-spacing="0">B, D, E and F expire.</text>
+<path d="M734 446 Q734 455 747 455 H784 Q800 455 800 471 V609 Q800 622 787 622 H711 Q699 622 699 636" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M699 636 l5.13 -9.0 l-10.26 0.0 Z" fill="#954500" stroke="#954500" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 522 L800 534" fill="none" stroke="#FAFCFD" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 522 L800 534" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 544 L800 556" fill="none" stroke="#FAFCFD" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 544 L800 556" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 598 L800 610" fill="none" stroke="#FAFCFD" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M800 598 L800 610" fill="none" stroke="#954500" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" class="sans" x="817" y="479" font-size="18" font-weight="700" fill="#954500" text-anchor="start" letter-spacing="0">unlink G1</text>
 <text xml:space="preserve" class="mono" x="40" y="643" font-size="17" font-weight="700" fill="#00675F" text-anchor="start" letter-spacing="1.1">NEXT FRAME</text>
 <text xml:space="preserve" class="sans" x="40" y="679" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">C stays in its slot. Iteration skips</text>
 <text xml:space="preserve" class="sans" x="40" y="707" font-size="20" font-weight="400" fill="#30495D" text-anchor="start" letter-spacing="0">B’s hole and visits A, C, G, H, I.</text>
