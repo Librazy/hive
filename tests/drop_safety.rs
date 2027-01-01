@@ -535,67 +535,87 @@ fn sync_pool_destructor_can_reenter_and_unwind() {
 }
 
 #[test]
-fn retain_and_unique_by_preserve_panic_semantics_across_groups() {
+fn retain_and_unique_by_commit_rejections_across_groups_on_panic() {
     const PANIC: &str = "test panic";
     struct Tracked<'a> {
-        id: u32,
-        drops: &'a RefCell<Vec<u32>>,
-        panic_on_drop: &'a Cell<bool>,
+        id: usize,
+        drops: &'a RefCell<Vec<usize>>,
+        panic_on_drop: bool,
     }
     impl Drop for Tracked<'_> {
         fn drop(&mut self) {
             self.drops.borrow_mut().push(self.id);
-            if self.id == 8 && self.panic_on_drop.replace(false) {
+            if self.id == 10 && self.panic_on_drop {
                 std::panic::panic_any(PANIC);
             }
         }
     }
 
-    for unique in [false, true] {
+    for (unique, panic_on_drop) in [(false, false), (false, true), (true, false), (true, true)] {
         let drops = RefCell::new(Vec::new());
-        let panic_on_drop = Cell::new(false);
         let mut hive = Hive::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
         let slots: Vec<_> = (0..18)
             .map(|id| {
                 hive.insert_raw(Tracked {
                     id,
                     drops: &drops,
-                    panic_on_drop: &panic_on_drop,
+                    panic_on_drop,
                 })
             })
             .collect();
-        let filter = |hive: &mut Hive<Tracked<'_>>, panic_on_predicate| {
-            let keep = |id| {
-                if panic_on_predicate && id == 10 {
-                    std::panic::panic_any(PANIC);
+        // Retire a fragmented group, then unwind across a hole in the next.
+        for id in [5, 9] {
+            // SAFETY: Each pointer identifies a distinct live slot.
+            unsafe { hive.erase_raw(slots[id]) };
+        }
+        let mut visited = Vec::new();
+        let mut keep = |id| {
+            // All earlier rejections must have run their destructors before
+            // the next callback, even if the pending metadata spans a hole.
+            if let Some(&prev) = visited.last() {
+                if prev != 0 {
+                    assert_eq!(drops.borrow().last(), Some(&prev));
                 }
-                id == 0 || id >= 16
-            };
+            }
+            visited.push(id);
+            if id == 11 && !panic_on_drop {
+                std::panic::panic_any(PANIC);
+            }
+            id == 0
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| {
             if unique {
-                hive.unique_by(|_, b| !keep(b.id));
+                hive.unique_by(|a, b| {
+                    assert_eq!(a.id, 0);
+                    !keep(b.id)
+                });
             } else {
                 hive.retain(|x| keep(x.id));
             }
-        };
-
-        let result = catch_unwind(AssertUnwindSafe(|| filter(&mut hive, true)));
+        }));
         assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&PANIC));
-        assert!(drops.borrow().is_empty());
-        assert!(hive.iter().map(|x| x.id).eq(0..18));
-
-        panic_on_drop.set(true);
-        let result = catch_unwind(AssertUnwindSafe(|| filter(&mut hive, false)));
-        assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&PANIC));
-        assert!(drops.borrow().iter().copied().eq(1..=8));
-        assert!(hive.iter().map(|x| x.id).eq([0].into_iter().chain(9..18)));
-
-        for id in [0, 9, 17] {
-            assert_eq!(hive.get_raw(slots[id]).unwrap().id, id as u32);
+        let last = if panic_on_drop { 10 } else { 11 };
+        assert!(visited
+            .into_iter()
+            .eq((usize::from(unique)..=last).filter(|&id| id != 5 && id != 9)));
+        assert_eq!(*drops.borrow(), [5, 9, 1, 2, 3, 4, 6, 7, 8, 10]);
+        assert_eq!(hive.len(), 8);
+        let remaining = [0].into_iter().chain(11..18);
+        assert!(hive.iter().map(|x| x.id).eq(remaining.clone()));
+        assert!(hive.iter().rev().map(|x| x.id).eq(remaining.clone().rev()));
+        for id in remaining {
+            assert!(core::ptr::eq(hive.get_raw(slots[id]).unwrap(), slots[id]));
         }
-        hive.trim_capacity();
+        let capacity = hive.capacity();
+        hive.extend((18..18 + capacity - hive.len()).map(|id| Tracked {
+            id,
+            drops: &drops,
+            panic_on_drop: false,
+        }));
+        assert_eq!(hive.capacity(), capacity);
         drop(hive);
         drops.borrow_mut().sort_unstable();
-        assert!(drops.borrow().iter().copied().eq(0..18));
+        assert!(drops.borrow().iter().copied().eq(0..18 + capacity - 8));
     }
 }
 
