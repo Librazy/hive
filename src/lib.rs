@@ -43,11 +43,13 @@
 //!
 //! [`Hive::insert_raw`] and [`Hive::insert_raw_mut`] return pointers without a
 //! borrow. Insertions, erasures of other values and trimming unused capacity
-//! preserve live addresses. Compaction can invalidate all pointers, and sorting
-//! can change the occupant of a slot. [`Hive::get_raw`] safely checks any address
-//! without dereferencing the input pointer. A reused address can select a
-//! replacement. [`Hive::erase_raw`] is unsafe and requires a pointer to the
-//! current live element and exclusive access to it.
+//! preserve live addresses. [`Hive::reshape`] invalidates pointers only in
+//! groups outside the new limits, compaction during [`Hive::shrink_to_fit`]
+//! invalidates all pointers, and sorting can change the occupant of a slot.
+//! [`Hive::get_raw`] safely checks any address without dereferencing the input
+//! pointer. A reused address can select a replacement. [`Hive::erase_raw`] is
+//! unsafe and requires a pointer to the current live element and exclusive
+//! access to it.
 //!
 //! # Crate features
 //!
