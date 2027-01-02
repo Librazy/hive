@@ -96,7 +96,7 @@ class ComparisonTests(unittest.TestCase):
             binary, rows, _, metadata = snapshot(root, "HEAD", harness(), "dev", "blocks")
             work = study.count_work(root, "blocks", "dev", rows)
             self.assertEqual(sha256(Path(binary)), metadata["executables"]["blocks"]["sha256"])
-        self.assertEqual(len(rows), 28)
+        self.assertEqual(len(rows), 30)
         for name, row in rows.items():
             self.assertEqual(row["items"], row["live_after"], name)
             self.assertEqual(row["scratch_bytes"], 0, name)
@@ -117,6 +117,13 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual((row["hive_allocs"], row["hive_frees"]), (allocations, bad), name)
                 moved = row["live_incompatible"]
                 expected = [moved, 8 * moved, 128 if bad else 64, 0, 0, 0, 0]
+            elif name.startswith("splice_reshape_"):
+                isolated = rows["reshape_all_" + name.removeprefix("splice_reshape_") + "_full"]
+                for key in ("groups", "items", "operations", "capacity_before", "capacity_after",
+                            "incompatible", "live_incompatible", "source_retained", "hive_allocs", "hive_frees"):
+                    self.assertEqual(row[key], isolated[key], (name, key))
+                self.assertEqual(row["slots_per_group"], 128, name)
+                expected = [0, 0, 64, 64, 0, 0, 0]
             else:
                 _, pattern, g, s, r = name.split("_")
                 groups, per_source, spare = (int(v[1:]) for v in (g, s, r))

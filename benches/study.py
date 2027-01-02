@@ -67,8 +67,13 @@ pub mod study_work {
             instrument_scanner(edit, variant)
         instrument_lookup_and_drops(edit, (root / "src/group.rs").read_text(encoding="utf-8"))
     site = "start_measurement(self.initial);\n        f();"
+    reset = "hive::study_work::take();"
+    if variant == "blocks":
+        # A pre-#48 splice walk during setup warms the next timed header scan.
+        visits = BLOCK_COUNTERS.index("dest_erasure_visits")
+        reset = f'assert_eq!(hive::study_work::take()[{visits}], 0, "erasure-list scan during setup");'
     edit("benches/src/bin/allocations.rs", site,
-         "hive::study_work::take();\n" + site + """
+         reset + "\n" + site + """
         let work = hive::study_work::take();""")
     site = "assert!(!self.measured.unmatched_free);"
     edit("benches/src/bin/allocations.rs", site, site + ' eprintln!("hive-work {work:?}");')

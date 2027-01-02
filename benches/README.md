@@ -3,7 +3,7 @@
 Use the opt-in `--study` workloads for the [#17 scanner study and Phase 2
 baselines](STUDY.md), [pool guard cycles](#pool-guard-cycles), [#45 pool release and contention](results/45/README.md),
 [#47 group layout](results/47/README.md) and
-[#48 reshape and splice](results/48/README.md). The commands below run
+[#48 reshape and splice](#reshape-and-splice). The commands below run
 the original 21 cases.
 
 Run from the repository root with Git, Python 3.10+ and the Rust toolchain installed.
@@ -93,6 +93,35 @@ that still requires that feature.
   operations across its samples. Reported means are geometric across rounds.
   Check absolute values, paired ratios and controls together. Investigate
   changes that switch direction across callers or builds.
+
+## Reshape and splice
+
+Run `--study blocks` with the same checkout of the harness for both revisions.
+The 30 cases use three timing windows.
+
+- `reshape_*` times one reshape of 64 groups. Setup joins dense groups, then
+  uses a single `retain` pass for the cases with holes. This keeps the
+  fragmented splice path out of setup. Older implementations walked the
+  growing erasure list on every fragmented splice, warming the group headers
+  just before the timed scan. The work probe rejects such scans during setup.
+- `splice_reshape_dense` and `splice_reshape_holes` time **one batch** of 64
+  splices followed by one compatible reshape. Each prepared source has
+  128 slots. The fragmented case removes every eighth value before timing.
+  Compare with `reshape_all_dense_full` and `reshape_all_holes_full` for the
+  same live values and capacity. The combined window includes any effect
+  the splices have on the following scan.
+- The other `splice_*` cases report time **per splice** across 1,024–8,192
+  groups, including controls for source reserves and multi-group sources.
+
+```sh
+python3 benches/compare.py origin/main HEAD --study blocks --rounds 4 \
+  --cases reshape_all_dense_full,reshape_all_holes_full,reshape_all_holes_partial,splice_reshape_dense,splice_reshape_holes \
+  --out target/blocks
+```
+
+The [historical #75 baseline](results/48/README.md) uses the earlier setup.
+Use its pinned harness to reproduce those timings. Rerun both revisions with
+the current harness when evaluating changes.
 
 ## Pool guard cycles
 
