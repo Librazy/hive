@@ -117,7 +117,8 @@ unsafe fn fold_blocks<T, A: Allocator, B, E>(
     mut visit: impl FnMut(B, *mut T) -> ControlFlow<E, B>,
 ) -> ControlFlow<E, B> {
     while *remaining != 0 {
-        let group = front.group.unwrap().as_ref();
+        let block = front.group.unwrap();
+        let group = block.as_ref();
         let start = front.index;
         let end = if front.group == back.group {
             back.index + 1
@@ -134,7 +135,7 @@ unsafe fn fold_blocks<T, A: Allocator, B, E>(
             *remaining -= end - start;
             if *remaining != 0 {
                 let next = group.next.unwrap();
-                *front = Cursor::at(next, next.as_ref().skipfield_at(0) as usize);
+                *front = Cursor::at(next, Group::skipfield_at(next, 0) as usize);
             }
             continue;
         }
@@ -147,7 +148,7 @@ unsafe fn fold_blocks<T, A: Allocator, B, E>(
         };
         let mut visit_slot = |acc, index: usize| {
             progress.record(index);
-            visit(acc, group.element_ptr_mut(index as u16))
+            visit(acc, Group::element_ptr(block, index as u16))
         };
 
         if group.free_list_head == Group::<T, A>::none_index() {
@@ -174,8 +175,7 @@ unsafe fn fold_blocks<T, A: Allocator, B, E>(
                     // order puts lower slot indices in the low bits. The byte
                     // order within a u16 entry does not affect whether it is zero.
                     let word = u64::from_le(
-                        group
-                            .skipfield_ptr()
+                        Group::skipfield_ptr(block)
                             .add(index * entry_size)
                             .cast::<u64>()
                             .read_unaligned(),
@@ -203,7 +203,7 @@ unsafe fn fold_blocks<T, A: Allocator, B, E>(
                     // Just past a live slot is another live slot, the start of
                     // an erased run, or the block sentinel. Jump over any run,
                     // including one that extends beyond the loaded word.
-                    index += group.skipfield_at(index) as usize;
+                    index += Group::skipfield_at(block, index) as usize;
                 }
             }
 
@@ -211,7 +211,7 @@ unsafe fn fold_blocks<T, A: Allocator, B, E>(
                 acc = visit_slot(acc, index)?;
                 index += 1;
                 // The skipfield has a sentinel at the block's capacity.
-                index += group.skipfield_at(index) as usize;
+                index += Group::skipfield_at(block, index) as usize;
             }
         }
     }
@@ -511,9 +511,9 @@ impl<T, A: Allocator> DropGuard<T, A> {
                     let mut index = start;
                     while index < end {
                         progress.record(index);
-                        group.element_ptr_mut(index as u16).drop_in_place();
+                        Group::element_ptr(block, index as u16).drop_in_place();
                         index += 1;
-                        index += group.skipfield_at(index) as usize;
+                        index += Group::skipfield_at(block, index) as usize;
                     }
                 }
             }

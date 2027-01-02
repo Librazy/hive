@@ -16,12 +16,14 @@ use std::ptr;
 use std::rc::Rc;
 
 #[test]
-fn test_data_allocation_failure_releases_group_header() {
+fn failed_group_allocation_preserves_existing_elements() {
     use std::alloc::{alloc, dealloc, Layout};
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
+    // The allocator in the header has stricter alignment than the slots.
+    #[repr(align(64))]
     #[derive(Clone)]
     struct FailSecondAllocation {
         allocations: Arc<AtomicUsize>,
@@ -30,6 +32,7 @@ fn test_data_allocation_failure_releases_group_header() {
 
     unsafe impl Allocator for FailSecondAllocation {
         fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            assert_eq!(layout.align(), 64);
             if self.allocations.fetch_add(1, Ordering::SeqCst) == 1 {
                 return Err(AllocError);
             }
@@ -50,14 +53,19 @@ fn test_data_allocation_failure_releases_group_header() {
         allocations: allocations.clone(),
         deallocations: deallocations.clone(),
     };
-    let mut hive = Hive::<u32, _>::new_in(allocator);
+    let mut hive = Hive::<u32, _>::try_new_in(allocator, BlockCapacityLimits::new(3, 3)).unwrap();
+    hive.extend(1..=3);
+    assert_eq!(allocations.load(Ordering::SeqCst), 1);
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        hive.insert(1);
+        hive.insert(4);
     }));
 
     assert!(result.is_err());
-    assert!(hive.is_empty());
+    assert_eq!(hive.capacity(), 3);
+    assert!(hive.iter().copied().eq(1..=3));
+    assert_eq!(deallocations.load(Ordering::SeqCst), 0);
+    drop(hive);
     assert_eq!(allocations.load(Ordering::SeqCst), 2);
     assert_eq!(deallocations.load(Ordering::SeqCst), 1);
 }

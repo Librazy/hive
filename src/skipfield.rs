@@ -36,7 +36,7 @@ impl<T, A: Allocator> Cursor<T, A> {
         debug_assert!(index <= g.constructed as usize);
         Self {
             group: Some(group),
-            element: g.element_ptr(index as u16),
+            element: Group::element_ptr(group, index as u16),
             index,
         }
     }
@@ -76,14 +76,15 @@ impl<T, A: Allocator> Cursor<T, A> {
         // Its entire live count applies only when starting at the near edge.
         let skip_first = n >= first.active_count as usize
             && if BACK {
-                index + 1 + first.skipfield_at(index + 1) as usize == first.constructed as usize
+                index + 1 + Group::skipfield_at(group, index + 1) as usize
+                    == first.constructed as usize
             } else {
-                index == first.skipfield_at(0) as usize
+                index == Group::skipfield_at(group, 0) as usize
             };
         if skip_first {
             n -= first.active_count as usize;
         } else {
-            match jump_within::<T, A, BACK>(first, index, n) {
+            match jump_within::<T, A, BACK>(group, index, n) {
                 Ok(i) => return Self::at(group, i),
                 Err(rest) => n = rest,
             }
@@ -98,11 +99,11 @@ impl<T, A: Allocator> Cursor<T, A> {
                 // Crossing backwards always enters a non-tail group.
                 index = if BACK {
                     let last = g.constructed as usize - 1;
-                    last - g.skipfield_at(last) as usize
+                    last - Group::skipfield_at(group, last) as usize
                 } else {
-                    g.skipfield_at(0) as usize
+                    Group::skipfield_at(group, 0) as usize
                 };
-                let target = jump_within::<T, A, BACK>(g, index, n).unwrap();
+                let target = jump_within::<T, A, BACK>(group, index, n).unwrap();
                 return Self::at(group, target);
             }
             n -= count;
@@ -117,12 +118,12 @@ impl<T, A: Allocator> Cursor<T, A> {
         let next = self.index + 1;
         // At capacity this reads the sentinel. A run ending the group
         // also lands exactly at the constructed boundary.
-        let index = next + g.skipfield_at(next) as usize;
+        let index = next + Group::skipfield_at(group, next) as usize;
         if index < g.constructed as usize {
             Self::at(group, index)
         } else {
             let next = g.next.expect("advanced past end");
-            Self::at(next, next.as_ref().skipfield_at(0) as usize)
+            Self::at(next, Group::skipfield_at(next, 0) as usize)
         }
     }
 
@@ -132,7 +133,7 @@ impl<T, A: Allocator> Cursor<T, A> {
         let group = self.group.expect("null cursor");
         let g = group.as_ref();
         if let Some(i) = self.index.checked_sub(1) {
-            if let Some(index) = i.checked_sub(g.skipfield_at(i) as usize) {
+            if let Some(index) = i.checked_sub(Group::skipfield_at(group, i) as usize) {
                 return Self::at(group, index);
             }
         }
@@ -141,16 +142,17 @@ impl<T, A: Allocator> Cursor<T, A> {
         // Every preceding group has a live slot. An erased suffix stores
         // its full length at the last entry, so one jump is sufficient.
         let last = pg.constructed as usize - 1;
-        Self::at(prev, last - pg.skipfield_at(last) as usize)
+        Self::at(prev, last - Group::skipfield_at(prev, last) as usize)
     }
 }
 
 // Return the destination index, or the number still to skip in the next block.
 unsafe fn jump_within<T, A: Allocator, const BACK: bool>(
-    g: &Group<T, A>,
+    group: NonNull<Group<T, A>>,
     mut index: usize,
     mut n: usize,
 ) -> Result<usize, usize> {
+    let g = group.as_ref();
     if g.free_list_head == Group::<T, A>::none_index() {
         let available = if BACK {
             index + 1
@@ -166,10 +168,12 @@ unsafe fn jump_within<T, A: Allocator, const BACK: bool>(
         n -= 1;
         if BACK {
             let prev = index.checked_sub(1).ok_or(n)?;
-            index = prev.checked_sub(g.skipfield_at(prev) as usize).ok_or(n)?;
+            index = prev
+                .checked_sub(Group::skipfield_at(group, prev) as usize)
+                .ok_or(n)?;
         } else {
             index += 1;
-            index += g.skipfield_at(index) as usize;
+            index += Group::skipfield_at(group, index) as usize;
             if index == g.constructed as usize {
                 return Err(n);
             }

@@ -406,12 +406,12 @@ fn handles_and_pins_allocate_only_the_preallocated_group() {
     let mut h = Hive::new_in(alloc.clone());
     h.reserve(32);
     let mut pinned = PinnedHive::with_capacity_in(32, alloc);
-    // One header and one data block per hive.
-    assert_eq!(blocks.get(), 4);
+    // One allocation per hive for its first group.
+    assert_eq!(blocks.get(), 2);
     let mut view = h.stable_access();
     let mut pins = pinned.pinned_access();
     let handles: Vec<_> = (0..32).map(|i| (view.insert(i), pins.insert(i))).collect();
-    assert_eq!(blocks.get(), 4);
+    assert_eq!(blocks.get(), 2);
     for (item, pin) in handles {
         view.erase(item).unwrap();
         pins.erase(pin).unwrap();

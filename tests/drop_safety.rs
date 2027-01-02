@@ -318,7 +318,7 @@ fn check_owning_drop(block_capacity: u16, consuming: bool, mixed_ends: bool, era
             .collect();
         assert_eq!(
             allocator.blocks.load(Ordering::SeqCst),
-            2 * 20usize.div_ceil(usize::from(block_capacity))
+            20usize.div_ceil(usize::from(block_capacity))
         );
         for &id in erased {
             // Each pointer identifies a distinct live slot.
@@ -735,7 +735,7 @@ fn owning_drop_releases_both_lists_after_allocator_panic() {
 }
 
 #[test]
-fn panicking_data_allocation_releases_header() {
+fn panicking_group_allocation_keeps_completed_reserve() {
     #[derive(Clone)]
     struct FailSecond(PanickingAllocator);
 
@@ -751,8 +751,15 @@ fn panicking_data_allocation_releases_header() {
     }
 
     let allocator = counting_allocator();
-    let mut hive = Hive::<u32, _>::new_in(FailSecond(allocator.clone()));
-    assert!(catch_unwind(AssertUnwindSafe(|| hive.reserve(1))).is_err());
+    let mut hive = Hive::<u32, _>::try_new_in(
+        FailSecond(allocator.clone()),
+        BlockCapacityLimits::new(3, 3),
+    )
+    .unwrap();
+    assert!(catch_unwind(AssertUnwindSafe(|| hive.reserve(6))).is_err());
+    assert_eq!(allocator.blocks.load(Ordering::SeqCst), 1);
+    assert_eq!(hive.capacity(), 3);
+    hive.extend(0..3);
+    assert!(hive.into_iter().eq(0..3));
     assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
-    assert_eq!(hive.capacity(), 0);
 }
