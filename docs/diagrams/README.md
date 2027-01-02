@@ -48,9 +48,13 @@ open the SVG from your checkout. Append `#still` to its URL for the static view.
 
 ## 1. Storage
 
-![Two active groups hold eight live characters and one reserved group brings capacity to 24. The data allocation contains slots followed by skip counts.](01-storage.svg)
+![Two active groups hold eight live characters and one reserved group brings capacity to 24. Each group contains a header, skip counts, alignment padding and slots in a single allocation.](01-storage.svg)
 
-The [group header](../../src/group.rs) points to a separate allocation.
+Each [group](../../src/group.rs) uses one allocation. The skipfield follows
+the header, then padding aligns the first slot. For eight `char` slots on
+x86-64 with the global allocator, the request is 92 bytes (40 for the
+header, 18 for nine skip counts, 2 for alignment and 32 for the slots).
+
 Each slot has a fixed stride large enough for either a `T` or two free-list
 indices, rounded up for alignment. The indices and skipfield entries are
 `u8` when both the size and alignment of `T` are at most two bytes, and
