@@ -4,6 +4,7 @@
 [#17 scanner](https://github.com/Librazy/hive/pull/17), group lookup
 [#39](https://github.com/Librazy/hive/issues/39) and temporary storage
 [#46](https://github.com/Librazy/hive/issues/46). See the
+[consolidated Phase 2 baseline index](results/README.md), the
 [initial measurements](results/69/README.md), the
 [extended erasure and filtering results](results/39-46/README.md) and the
 [paired runner](README.md) for the timing protocol.
