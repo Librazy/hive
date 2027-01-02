@@ -71,7 +71,8 @@ owner enforces pinning for `!Unpin` values through destruction.
 | Clear, assign, drop | Original values are destroyed |
 | Splice | Source groups and their live slots transfer to the destination |
 | Sort | Slot addresses survive. Values can move to scratch storage and return in different slots |
-| Reshape, shrink to fit | If compaction occurs, it moves all live elements and invalidates their old pointers |
+| Reshape | Only pointers into groups outside the new limits are invalidated. Iteration order may change. |
+| Shrink to fit | Compaction moves all live elements and invalidates their old pointers. |
 
 A raw pointer carries no borrow. Respect aliasing and provenance on every
 access. After erasure, `get_raw` may find a replacement at the same address.

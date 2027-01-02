@@ -173,9 +173,10 @@ To reclaim holes inside active groups or change iteration order, see
 Both alternatives start after trimming, **before the splice**.
 
 - `shrink_to_fit()` releases empty groups and compacts only if moving
-  would save slots. `reshape(limits)` compacts if an active group's capacity
-  falls outside the new limits. Compaction moves all live values in iteration
-  order into new groups and invalidates all old element pointers.
+  would save slots. Compaction moves all live values in iteration order
+  into new groups and invalidates all old element pointers.
+- `reshape(limits)` moves only values from groups outside the new limits.
+  Filling holes can change iteration order. Other live pointers stay valid.
 - `sort()` and `sort_by()` reuse the same occupied slots. The value at a
   saved address can change. A comparator may see values in scratch storage,
   so use the references passed to it.
