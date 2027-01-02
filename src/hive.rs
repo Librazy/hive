@@ -292,12 +292,7 @@ impl<T, A: Allocator> Hive<T, A> {
     }
 
     fn hard_max_block_capacity() -> u16 {
-        // Layout rounds the total size up to alignment. Reserve one
-        // extra index for the sentinel following the skipfield.
-        let bytes = (isize::MAX as usize) & !(Group::<T, A>::allocation_align() - 1);
-        let index = Group::<T, A>::index_size();
-        let slots = (bytes - index) / (Group::<T, A>::SLOT_SIZE + index);
-        slots.min(Group::<T, A>::none_index() as usize) as u16
+        Group::<T, A>::max_capacity()
     }
 
     fn default_max_block_capacity() -> u16 {
@@ -309,8 +304,11 @@ impl<T, A: Allocator> Hive<T, A> {
 
     fn default_min_block_capacity() -> u16 {
         let slot_size = Group::<T, A>::SLOT_SIZE;
-        let adaptive =
-            ((core::mem::size_of::<Self>() + core::mem::size_of::<Group<T, A>>()) * 2) / slot_size;
+        // Retain the former payload pointer's budget so the smaller header
+        // doesn't change the growth sequence with Global. Starting at 64
+        // instead of 68 u32 slots would double capacity just past 4096.
+        let overhead = size_of::<Self>() + size_of::<Group<T, A>>() + size_of::<usize>();
+        let adaptive = (overhead * 2) / slot_size;
         adaptive
             .max(8)
             .min(Self::default_max_block_capacity() as usize) as u16
@@ -336,7 +334,7 @@ impl<T, A: Allocator> Hive<T, A> {
         let mut forward = self.head;
         if let Some(hint) = self.lookup_hint.get() {
             let gp = hint.as_ptr();
-            if (*gp).contains_address(element) {
+            if Group::contains_address(hint, element) {
                 return Some(hint);
             }
 
@@ -345,12 +343,12 @@ impl<T, A: Allocator> Hive<T, A> {
             forward = (*gp).next;
             let mut backward = (*gp).prev;
             while let (Some(next), Some(prev)) = (forward, backward) {
-                if (*next.as_ptr()).contains_address(element) {
+                if Group::contains_address(next, element) {
                     self.lookup_hint.set(Some(next));
                     return Some(next);
                 }
                 forward = (*next.as_ptr()).next;
-                if (*prev.as_ptr()).contains_address(element) {
+                if Group::contains_address(prev, element) {
                     self.lookup_hint.set(Some(prev));
                     return Some(prev);
                 }
@@ -360,7 +358,7 @@ impl<T, A: Allocator> Hive<T, A> {
             // If the forward walk reached the tail first, only predecessors remain.
             if backward.is_some() {
                 while let Some(prev) = backward {
-                    if (*prev.as_ptr()).contains_address(element) {
+                    if Group::contains_address(prev, element) {
                         self.lookup_hint.set(Some(prev));
                         return Some(prev);
                     }
@@ -373,7 +371,7 @@ impl<T, A: Allocator> Hive<T, A> {
         // No hint, or the backward walk reached the head first.
         while let Some(group) = forward {
             let gp = group.as_ptr();
-            if (*gp).contains_address(element) {
+            if Group::contains_address(group, element) {
                 self.lookup_hint.set(Some(group));
                 return Some(group);
             }
@@ -388,13 +386,14 @@ impl<T, A: Allocator> Hive<T, A> {
         }
         let byte_ptr = ptr as *const u8;
         let group = self.find_group_for(byte_ptr)?;
-        let gp = group.as_ptr();
 
         // A previously erased pointer can still carry old provenance even
         // when its address matches a slot in the current allocation.
-        let offset = byte_ptr.addr() - (*gp).elements_base().addr();
+        let offset = byte_ptr.addr() - Group::elements_base(group).addr();
         let index = (offset / Group::<T, A>::SLOT_SIZE) as u16;
-        if (*gp).element_ptr(index) != ptr || (*gp).skipfield_at(index as usize) != 0 {
+        if ptr != Group::element_ptr(group, index)
+            || Group::skipfield_at(group, index as usize) != 0
+        {
             return None;
         }
 
@@ -411,7 +410,8 @@ impl<T, A: Allocator> Hive<T, A> {
     }
 
     unsafe fn count_from_cursor(&self, cursor: Cursor<T, A>) -> usize {
-        let g = cursor.group.unwrap().as_ref();
+        let group = cursor.group.unwrap();
+        let g = group.as_ref();
         let start = cursor.index;
         let mut count = if g.free_list_head == Group::<T, A>::none_index() {
             g.active_count as usize - start
@@ -421,7 +421,7 @@ impl<T, A: Allocator> Hive<T, A> {
             let end = g.constructed as usize;
             let prefix = start < end - start;
             let (mut index, limit) = if prefix {
-                (g.skipfield_at(0) as usize, start)
+                (Group::skipfield_at(group, 0) as usize, start)
             } else {
                 (start, end)
             };
@@ -430,7 +430,7 @@ impl<T, A: Allocator> Hive<T, A> {
                 live += 1;
                 index += 1;
                 // The skipfield includes a sentinel at capacity.
-                index += g.skipfield_at(index) as usize;
+                index += Group::skipfield_at(group, index) as usize;
             }
             if prefix {
                 g.active_count as usize - live
@@ -685,17 +685,17 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
 
         let idx = end_index as usize;
-        let previous_erased = end_index > 0 && (*gp).skipfield_at(idx - 1) != 0;
+        let previous_erased = end_index > 0 && Group::skipfield_at(tail, idx - 1) != 0;
         if previous_erased {
-            let previous_len = (*gp).skipfield_at(idx - 1);
+            let previous_len = Group::skipfield_at(tail, idx - 1);
             let new_len = previous_len + distance;
             let start = idx - previous_len as usize;
             let end = (*gp).capacity as usize - 1;
-            (*gp).write_skipfield_at(start, new_len);
-            (*gp).write_skipfield_at(end, new_len);
+            Group::write_skipfield_at(tail, start, new_len);
+            Group::write_skipfield_at(tail, end, new_len);
             if distance > 1 {
                 for i in idx..end {
-                    (*gp).write_skipfield_at(i, 1);
+                    Group::write_skipfield_at(tail, i, 1);
                 }
             }
         } else {
@@ -877,7 +877,7 @@ impl<T, A: Allocator> Slot<T, A> {
     // The group must be allocated and the index in bounds.
     unsafe fn new(group: NonNull<Group<T, A>>, index: u16) -> Self {
         Self {
-            ptr: NonNull::new_unchecked((*group.as_ptr()).element_ptr_mut(index)),
+            ptr: NonNull::new_unchecked(Group::element_ptr(group, index)),
             group,
         }
     }
@@ -1186,8 +1186,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let pending = self.prepare_unlinked_group(None);
         let group = pending.as_ptr();
         let mut guard = PendingGroupInsertion::new(self, pending, None);
-        let gp = group.as_ptr();
-        let ptr = (*gp).element_ptr_mut(0);
+        let ptr = Group::element_ptr(group, 0);
         ptr.write(T::default());
         guard.commit_first();
         ptr
@@ -1201,7 +1200,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let index = (*gp).free_list_head;
         debug_assert_ne!(index, Group::<T, A>::none_index());
         let next_free = free_list::head_next::<T, A>(erasure_group);
-        let ptr = (*gp).element_ptr_mut(index);
+        let ptr = Group::element_ptr(erasure_group, index);
 
         let begin = self.begin;
         let update_begin = begin
@@ -1230,8 +1229,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         let pending = self.prepare_unlinked_group(prev);
         let group = pending.as_ptr();
         let mut guard = PendingGroupInsertion::new(self, pending, prev);
-        let gp = group.as_ptr();
-        let ptr = (*gp).element_ptr_mut(0);
+        let ptr = Group::element_ptr(group, 0);
         ptr.write(T::default());
         guard.commit_new_group();
         ptr
@@ -1365,7 +1363,7 @@ impl<T, A: Allocator + Clone> BulkFill<'_, T, A> {
     /// The range must be the current free-list head run or unused tail.
     /// Returns false at the first None, including for non-fused iterators.
     unsafe fn fill(mut self, start: u16, count: u16, iter: &mut impl Iterator<Item = T>) -> bool {
-        let base = (*self.group.as_ptr()).element_ptr_mut(start).cast::<u8>();
+        let base = Group::element_ptr(self.group, start).cast::<u8>();
         // Slots can be wider than T to accommodate inline free-list links.
         let stride = Group::<T, A>::SLOT_SIZE;
         for i in 0..count as usize {
@@ -1592,7 +1590,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     unsafe fn erase_slot(&mut self, group: NonNull<Group<T, A>>, index: u16) {
         // The lookup may have started with a pointer derived from a shared
         // reference. Use the group's writable pointer to run the destructor.
-        let ptr = (*group.as_ptr()).element_ptr_mut(index);
+        let ptr = Group::element_ptr(group, index);
 
         // Commit erasure only after drop glue finishes, including on unwind.
         struct FinishErase<'a, T, A: Allocator + Clone> {
@@ -1629,7 +1627,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     // The pointer belongs to an occupied slot in group. Only its address is
     // needed, so the slot may already have been dropped or be uninitialized.
     unsafe fn selected_index(group: NonNull<Group<T, A>>, ptr: *mut T) -> u16 {
-        let offset = ptr.addr() - (*group.as_ptr()).elements_base().addr();
+        let offset = ptr.addr() - Group::elements_base(group).addr();
         (offset / Group::<T, A>::SLOT_SIZE) as u16
     }
 
@@ -1652,7 +1650,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         self.move_to_reserved_list(group, prefer_prev);
         if was_begin_group {
             self.begin = if let Some(head) = self.head {
-                Cursor::at(head, (*head.as_ptr()).skipfield_at(0) as usize)
+                Cursor::at(head, Group::skipfield_at(head, 0) as usize)
             } else {
                 Cursor::null()
             };
@@ -1749,7 +1747,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 for _ in 0..self.dropped {
                     unsafe {
                         let head = self.hive.head.unwrap();
-                        let first = head.as_ref().skipfield_at(0);
+                        let first = Group::skipfield_at(head, 0);
                         self.hive.finish_erase(head, first);
                     }
                 }
@@ -1768,14 +1766,14 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             if g.free_list_head == Group::<T, A>::none_index() {
                 for index in 0..g.active_count {
                     guard.dropped += 1;
-                    g.element_ptr_mut(index).drop_in_place();
+                    Group::element_ptr(group, index).drop_in_place();
                 }
             } else {
                 let mut index = 0;
                 for _ in 0..g.active_count {
-                    index += g.skipfield_at(index) as usize;
+                    index += Group::skipfield_at(group, index) as usize;
                     guard.dropped += 1;
-                    g.element_ptr_mut(index as u16).drop_in_place();
+                    Group::element_ptr(group, index as u16).drop_in_place();
                     index += 1;
                 }
             }
@@ -1847,7 +1845,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                     count: 0,
                 };
                 let mut visit = |index| {
-                    let ptr = (*gp).element_ptr_mut(index);
+                    let ptr = Group::element_ptr(group, index);
                     if keep(ptr) {
                         if rejected.count != 0 {
                             rejected.commit();
@@ -1869,7 +1867,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 } else {
                     let mut index = 0;
                     for _ in 0..count {
-                        index += usize::from((*gp).skipfield_at(index));
+                        index += usize::from(Group::skipfield_at(group, index));
                         visit(index as u16);
                         index += 1;
                     }
@@ -1921,7 +1919,7 @@ impl<T, A: Allocator + Clone> Rejected<'_, T, A> {
             if !self.dense {
                 len = 1;
                 while len < remaining {
-                    gap = (*group.as_ptr()).skipfield_at(usize::from(index + len));
+                    gap = Group::skipfield_at(group, usize::from(index + len));
                     if gap != 0 {
                         break;
                     }
@@ -2136,7 +2134,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             unsafe {
                 let gp = group.as_ptr();
                 let index = (*gp).free_list_head;
-                let count = (*gp).skipfield_at(index as usize);
+                let count = Group::skipfield_at(group, index as usize);
                 if count == 1 {
                     let Some(value) = iter.next() else { return };
                     self.insert_reuse_erased_with(|slot| slot.ptr.as_ptr().write(value), group);
@@ -2390,15 +2388,19 @@ impl<T, A: Allocator> Hive<T, A> {
             let count = g.active_count as usize;
             let dense = g.free_list_head == Group::<T, A>::none_index();
             if dense && Group::<T, A>::SLOT_SIZE == core::mem::size_of::<T>() {
-                transfer(g.element_ptr_mut(0), buffer, count);
+                transfer(Group::element_ptr(group, 0), buffer, count);
             } else {
                 // Slots may be wider than T to accommodate free-list links.
                 let mut index = 0;
                 for offset in 0..count {
                     if !dense {
-                        index += g.skipfield_at(index) as usize;
+                        index += Group::skipfield_at(group, index) as usize;
                     }
-                    transfer(g.element_ptr_mut(index as u16), buffer.add(offset), 1);
+                    transfer(
+                        Group::element_ptr(group, index as u16),
+                        buffer.add(offset),
+                        1,
+                    );
                     index += 1;
                 }
             }
@@ -2454,15 +2456,14 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 let g = group.as_ref();
                 if g.active_count == g.constructed {
                     let first = v.len();
-                    v.extend(
-                        (0..g.active_count)
-                            .map(|index| (g.element_ptr_mut(index), first + usize::from(index))),
-                    );
+                    v.extend((0..g.active_count).map(|index| {
+                        (Group::element_ptr(group, index), first + usize::from(index))
+                    }));
                 } else {
                     let mut index = 0;
                     for _ in 0..g.active_count {
-                        index += g.skipfield_at(index) as usize;
-                        v.push((g.element_ptr_mut(index as u16), v.len()));
+                        index += Group::skipfield_at(group, index) as usize;
+                        v.push((Group::element_ptr(group, index as u16), v.len()));
                         index += 1;
                     }
                 }

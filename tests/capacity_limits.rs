@@ -18,11 +18,24 @@ fn hard_limit_accounts_for_layout_padding_and_sentinel() {
         _byte: u8,
     }
     let max = Hive::<Aligned>::block_capacity_hard_limits().max;
-    let fits = |n: u16| std::alloc::Layout::from_size_align(65538 * n as usize + 2, 65536).is_ok();
-    assert!(fits(max));
+    // On 32-bit, 32,766 slots leave just two bytes for the header
+    // after reserving space for the skipfield and its sentinel.
+    #[cfg(target_pointer_width = "32")]
+    assert_eq!(max, 32_765);
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(max, u16::MAX);
     assert!(Hive::<Aligned>::try_new(BlockCapacityLimits::new(max, max)).is_ok());
     if max < u16::MAX {
-        assert!(!fits(max + 1));
         assert!(Hive::<Aligned>::try_new(BlockCapacityLimits::new(3, max + 1)).is_err());
     }
+}
+
+#[cfg(target_pointer_width = "32")]
+#[test]
+fn hard_limit_includes_the_group_header() {
+    // Three slots and four u16 entries alone fit with five bytes to spare.
+    // The header makes even the minimum capacity impossible.
+    type Huge = [u8; 715_827_878];
+    assert_eq!(Hive::<Huge>::block_capacity_hard_limits().max, 2);
+    assert!(Hive::<Huge>::try_new(BlockCapacityLimits::new(3, 3)).is_err());
 }
