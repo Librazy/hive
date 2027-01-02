@@ -65,7 +65,7 @@ pub mod study_work {
             instrument_baseline(edit, (root / "src/hive.rs").read_text(encoding="utf-8"))
         elif variant != "pool":
             instrument_scanner(edit, variant)
-        instrument_lookup_and_drops(edit)
+        instrument_lookup_and_drops(edit, (root / "src/group.rs").read_text(encoding="utf-8"))
     site = "start_measurement(self.initial);\n        f();"
     edit("benches/src/bin/allocations.rs", site,
          "hive::study_work::take();\n" + site + """
@@ -74,8 +74,10 @@ pub mod study_work {
     edit("benches/src/bin/allocations.rs", site, site + ' eprintln!("hive-work {work:?}");')
 
 
-def instrument_lookup_and_drops(edit):
-    site = "pub(crate) unsafe fn contains_address(&self, element: *const u8) -> bool {"
+def instrument_lookup_and_drops(edit, source):
+    # Fused groups access the payload through the original allocation pointer.
+    receiver = "this: NonNull<Self>" if "fn contains_address(this:" in source else "&self"
+    site = f"pub(crate) unsafe fn contains_address({receiver}, element: *const u8) -> bool {{"
     edit("src/group.rs", site, site + " crate::study_work::count(5);")
     for path, site in [("benches/src/study.rs", "impl<T: Copy> Drop for Cheap<T> {"),
                        ("benches/src/application.rs", "impl Drop for Dropped {"),
