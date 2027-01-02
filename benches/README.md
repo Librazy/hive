@@ -1,10 +1,11 @@
 # Comparing Hive revisions
 
-Use the opt-in `--study` workloads for the [#17 scanner study and Phase 2
-baselines](STUDY.md), [pool guard cycles](#pool-guard-cycles), [#45 pool release and contention](results/45/README.md),
+Use the opt-in `--study` workloads for the [consolidated Phase 2 baseline index](results/README.md),
+[#17 scanner study](STUDY.md), [#39/#46 erasure and filtering baselines](results/39-46/README.md),
+[pool guard cycles](#pool-guard-cycles), [#45 pool release and contention](results/45/README.md),
 [#47 group layout](results/47/README.md) and
-[#48 reshape and splice](#reshape-and-splice). The commands below run
-the original 21 cases.
+[#48 reshape and splice](#reshape-and-splice) ([historical baseline](results/48/README.md)).
+The commands below run the original 21 cases.
 
 Run from the repository root with Git, Python 3.10+ and the Rust toolchain installed.
 For a clean-checkout smoke test of the post-#54 baseline, use a new output directory.
@@ -73,7 +74,11 @@ that still requires that feature.
   flags, features, workload sizes, allocations, throughput, per-round timings
   and optional simulated events. The `rustflags.base` and `rustflags.candidate`
   arrays preserve Cargo's argument boundaries and order. For Criterion benchmarks each round has a directory per process with
-  the Criterion log and raw `operations/<case>/new/sample.json` files.
+  the Criterion log and raw `operations/<case>/new/sample.json` files. Keep the
+  output directory while investigating an active comparison; raw run folders are
+  disposable once the paired summary or checked-in CSVs are recorded, because
+  deterministic counts and profiles are reproducible from the pinned revisions
+  and wall-clock comparisons must pair base and candidate in the same session.
 - Odd rounds run baseline then candidate. Even rounds run candidate then
   baseline. The **same baseline executable** runs again as a control, last in
   rounds 1 and 2, first in rounds 3 and 4. The cycle repeats every four rounds.
