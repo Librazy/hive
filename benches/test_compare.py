@@ -145,12 +145,17 @@ class ComparisonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=snapshot_parent()) as tmp:
             root = Path(tmp)
             _, rows, _, _ = snapshot(root, "HEAD", harness(), "dev", "layout")
+            # HEAD may still contain the split layout before committing.
+            source = (root / "src/group.rs").read_text(encoding="utf-8")
+            calls = 2 if "allocation: NonNull<u8>" in source else 1
             work = study.count_work(root, "layout", "dev", rows)
         self.assertEqual(len(rows), 120)
         for name, row in rows.items():
             _, phase, kind, policy = name.split("_")
             info = work[name]
             n = row["items"]
+            self.assertEqual(info["allocs_per_group"], calls, name)
+            self.assertEqual(calls * info["groups_freed"], row["hive_frees"], name)
             self.assertEqual(info["index_width"], 1 if kind in ("zst", "u8", "u16") else 2, name)
             if policy == "k128":
                 self.assertEqual(info["capacity"], info["groups"] * 128, name)
