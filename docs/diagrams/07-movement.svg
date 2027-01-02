@@ -92,7 +92,7 @@
 <text xml:space="preserve" class="mono" x="1096.5" y="292.0" font-size="21" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">K</text>
 <rect x="1121.5" y="261" width="40" height="48" rx="5" fill="#F5ECE6" stroke="#C4AFA6" stroke-width="1.5" stroke-dasharray="5 4"/>
 <text xml:space="preserve" class="sans" x="40" y="347" font-size="20" font-weight="400" fill="#543A36" text-anchor="start" letter-spacing="0">Hive packs live values in iteration order only if it can save slots. Compaction invalidates every old pointer.</text>
-<text xml:space="preserve" class="sans" x="40" y="377" font-size="20" font-weight="400" fill="#543A36" text-anchor="start" letter-spacing="0">reshape(limits) also compacts if any active group falls outside the new limits.</text>
+<text xml:space="preserve" class="sans" x="40" y="377" font-size="20" font-weight="400" fill="#543A36" text-anchor="start" letter-spacing="0">reshape(limits) moves only values in groups outside the new limits. Other pointers stay valid.</text>
 </g>
 <path d="M40 407 L1160 407" fill="none" stroke="#E0CEC3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <g id="sort">
