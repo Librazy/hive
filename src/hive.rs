@@ -21,8 +21,8 @@
 //!
 //! Use [`Hive::stable_access`] to hold direct access across insertions
 //! and erasures of other elements.
-//! Compaction during [`reshape`](Hive::reshape) or [`shrink_to_fit`](Hive::shrink_to_fit)
-//! invalidates pointers to all live elements. See [pointer stability](Hive#pointer-stability).
+//! [Reshaping](Hive::reshape) moves only elements in excluded groups.
+//! [Shrinking](Hive::shrink_to_fit) can move all elements. See [pointer stability](Hive#pointer-stability).
 
 use crate::allocator::{Allocator, Global};
 use core::cell::Cell;
@@ -109,9 +109,9 @@ impl BlockCapacityLimits {
 ///
 /// Inserting or erasing other elements preserves the address of a live slot.
 /// Erasing the element invalidates its pointer, even if the slot is reused.
-/// When [`reshape`](Hive::reshape) or [`shrink_to_fit`](Hive::shrink_to_fit)
-/// compacts the hive, all live elements move and their old pointers become
-/// invalid. Use [`trim_capacity`](Hive::trim_capacity) to release empty
+/// [Reshaping](Hive::reshape) invalidates pointers only in groups outside
+/// the new limits. [Shrinking](Hive::shrink_to_fit) invalidates all live
+/// pointers if it compacts the hive. Use [`trim_capacity`](Hive::trim_capacity) to release empty
 /// groups while preserving live pointers.
 /// A stable address alone does not authorize access through a raw pointer.
 ///
@@ -138,6 +138,7 @@ pub struct Hive<T, A: Allocator = Global> {
     tail: Option<NonNull<Group<T, A>>>,
     begin: Cursor<T, A>,
     erasure_groups_head: Option<NonNull<Group<T, A>>>,
+    erasure_groups_tail: Option<NonNull<Group<T, A>>>,
     // Reserved blocks contain no live values. Preserve active_count and
     // constructed so reset can tell which skipfields need clearing after clear.
     reserved_groups: Option<NonNull<Group<T, A>>>,
@@ -187,6 +188,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
             tail: None,
             begin: Cursor::null(),
             erasure_groups_head: None,
+            erasure_groups_tail: None,
             reserved_groups: None,
             lookup_hint: Cell::new(None),
             len: 0,
@@ -304,10 +306,9 @@ impl<T, A: Allocator> Hive<T, A> {
 
     fn default_min_block_capacity() -> u16 {
         let slot_size = Group::<T, A>::SLOT_SIZE;
-        // Retain the former payload pointer's budget so the smaller header
-        // doesn't change the growth sequence with Global. Starting at 64
-        // instead of 68 u32 slots would double capacity just past 4096.
-        let overhead = size_of::<Self>() + size_of::<Group<T, A>>() + size_of::<usize>();
+        // The erasure-list tail in Hive now accounts for the pointer budget
+        // formerly reserved for the group's separate payload allocation.
+        let overhead = size_of::<Self>() + size_of::<Group<T, A>>();
         let adaptive = (overhead * 2) / slot_size;
         adaptive
             .max(8)
@@ -635,6 +636,8 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         (*gp).erasures_next = old_head;
         if let Some(h) = old_head {
             (*h.as_ptr()).erasures_prev = Some(group);
+        } else {
+            self.erasure_groups_tail = Some(group);
         }
         self.erasure_groups_head = Some(group);
     }
@@ -650,27 +653,24 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
         if let Some(n) = next {
             (*n.as_ptr()).erasures_prev = prev;
+        } else {
+            self.erasure_groups_tail = prev;
         }
         (*gp).erasures_prev = None;
         (*gp).erasures_next = None;
     }
 
-    unsafe fn append_erasures_list(&mut self, head: Option<NonNull<Group<T, A>>>) {
-        let Some(source_head) = head else {
+    unsafe fn append_erasures_list(&mut self, source: &mut Self) {
+        let Some(head) = source.erasure_groups_head.take() else {
             return;
         };
-
-        if let Some(dest_head) = self.erasure_groups_head {
-            let mut tail = dest_head;
-            while let Some(next) = (*tail.as_ptr()).erasures_next {
-                tail = next;
-            }
-            (*tail.as_ptr()).erasures_next = Some(source_head);
-            (*source_head.as_ptr()).erasures_prev = Some(tail);
+        if let Some(tail) = self.erasure_groups_tail {
+            (*tail.as_ptr()).erasures_next = Some(head);
+            (*head.as_ptr()).erasures_prev = Some(tail);
         } else {
-            self.erasure_groups_head = Some(source_head);
-            (*source_head.as_ptr()).erasures_prev = None;
+            self.erasure_groups_head = Some(head);
         }
+        self.erasure_groups_tail = source.erasure_groups_tail.take();
     }
 
     unsafe fn mark_tail_unused_as_erased(&mut self) {
@@ -710,20 +710,16 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         (*gp).constructed = (*gp).capacity;
     }
 
-    fn active_capacity(&self) -> usize {
-        let mut capacity = 0;
-        let mut g = self.head;
-        while let Some(group) = g {
-            unsafe {
-                let gp = group.as_ptr();
-                capacity += (*gp).capacity as usize;
-                g = (*gp).next;
-            }
-        }
-        capacity
+    unsafe fn move_to_reserved_list(&mut self, group: NonNull<Group<T, A>>, prefer_prev: bool) {
+        self.unlink_group(group, prefer_prev);
+        let gp = group.as_ptr();
+        (*gp).next = self.reserved_groups;
+        (*gp).prev = None;
+        (*gp).free_list_head = Group::<T, A>::none_index();
+        self.reserved_groups = Some(group);
     }
 
-    unsafe fn move_to_reserved_list(&mut self, group: NonNull<Group<T, A>>, prefer_prev: bool) {
+    unsafe fn unlink_group(&mut self, group: NonNull<Group<T, A>>, prefer_prev: bool) {
         let gp = group.as_ptr();
         let prev = (*gp).prev;
         let next = (*gp).next;
@@ -753,24 +749,6 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         if has_erasures {
             self.remove_from_erasures_list(group);
         }
-        (*gp).next = self.reserved_groups;
-        (*gp).prev = None;
-        (*gp).free_list_head = Group::<T, A>::none_index();
-        self.reserved_groups = Some(group);
-    }
-
-    fn groups_fit_limits(&self, limits: BlockCapacityLimits) -> bool {
-        let mut g = self.head;
-        while let Some(group) = g {
-            unsafe {
-                let gp = group.as_ptr();
-                if (*gp).capacity < limits.min || (*gp).capacity > limits.max {
-                    return false;
-                }
-                g = (*gp).next;
-            }
-        }
-        true
     }
 
     fn deallocate_reserved_outside_limits(&mut self, limits: BlockCapacityLimits) {
@@ -824,18 +802,23 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         self.len.max(groups * limits.min as usize)
     }
 
+    fn reserve_compact(&mut self, count: usize, limits: BlockCapacityLimits) {
+        let groups = count.div_ceil(limits.max as usize);
+        // Leave at least the minimum for each remaining group. Rounding
+        // just the last group up would waste slots in earlier groups.
+        let mut remaining = count.max(groups * limits.min as usize);
+        for later in (0..groups).rev() {
+            let cap = (remaining - later * limits.min as usize).min(limits.max as usize);
+            self.reserve_group(cap as u16);
+            remaining -= cap;
+        }
+    }
+
     fn compact_to_limits(&mut self, limits: BlockCapacityLimits) {
         let mut temp = Self::new_in(self.allocator.clone());
         temp.min_block_capacity = limits.min;
         temp.max_block_capacity = limits.max;
-        // Leave at least the minimum for each remaining group. Rounding
-        // just the last group up would waste slots in earlier groups.
-        let mut remaining = self.compact_capacity(limits);
-        for later in (0..self.len.div_ceil(limits.max as usize)).rev() {
-            let cap = (remaining - later * limits.min as usize).min(limits.max as usize);
-            temp.reserve_group(cap as u16);
-            remaining -= cap;
-        }
+        temp.reserve_compact(self.len, limits);
 
         unsafe {
             let mut cur = self.begin;
@@ -927,7 +910,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// The pointer does not keep the hive borrowed. Inserting or removing
     /// other elements preserves this slot. Erasure ends the value's lifetime,
-    /// compaction can invalidate the pointer and sorting can replace the
+    /// reshape or compaction can invalidate the pointer and sorting can replace the
     /// occupant. See [pointer stability](Hive#pointer-stability).
     ///
     /// # Examples
@@ -1036,7 +1019,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     ///
     /// The closure receives a `&mut MaybeUninit<T>` pointing to uninitialized
     /// memory inside a hive slot. It must initialize the slot exactly once and
-    /// must not unwind. Compaction during [`reshape`](Self::reshape) or
+    /// must not unwind. Calling [`reshape`](Self::reshape) or
     /// [`shrink_to_fit`](Self::shrink_to_fit) can invalidate the returned
     /// pointer. See [pointer stability](Hive#pointer-stability).
     ///
@@ -1087,7 +1070,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
     /// allocation that may be retained for later reuse.
     ///
     /// The pointer remains stable across insertions and erasure of other
-    /// elements. Compaction during [`reshape`](Self::reshape) or
+    /// elements. Calling [`reshape`](Self::reshape) or
     /// [`shrink_to_fit`](Self::shrink_to_fit) can move the value.
     /// Use [`crate::PinnedHive`] or a pinned pool guard for `!Unpin` values.
     ///
@@ -1724,6 +1707,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         self.reserved_groups = self.head.take();
         self.tail = None;
         self.erasure_groups_head = None;
+        self.erasure_groups_tail = None;
         self.lookup_hint.set(None);
         self.begin = Cursor::null();
         self.len = 0;
@@ -2055,13 +2039,13 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
     }
 
-    /// Updates block capacity limits, compacting existing elements if
-    /// necessary.
+    /// Updates block capacity limits. Only elements in groups outside the
+    /// new limits move, invalidating pointers to those elements. All other
+    /// elements retain their addresses. Iteration order may change as moved
+    /// values fill existing holes and unused tail slots before growing.
     ///
-    /// If the new limits exclude some existing groups, elements are moved into
-    /// new groups that satisfy the limits. Reserved groups outside the new
-    /// limits are deallocated. Element stability **is not** preserved during
-    /// compaction — all existing pointers are invalidated.
+    /// Reserved groups outside the new limits are released. An empty hive
+    /// releases all capacity.
     ///
     /// Returns [`InvalidBlockCapacityLimits`] if the limits are invalid.
     pub fn reshape(
@@ -2069,19 +2053,110 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         limits: BlockCapacityLimits,
     ) -> Result<(), InvalidBlockCapacityLimits> {
         Self::check_block_capacity_limits(limits)?;
-
-        if self.len != 0 && !self.groups_fit_limits(limits) {
-            self.compact_to_limits(limits);
+        if self.len == 0 {
+            self.trim_capacity();
         } else {
             self.deallocate_reserved_outside_limits(limits);
-            if self.len == 0 {
-                self.trim_capacity();
+            let mut current = self.head;
+            while let Some(group) = current {
+                // SAFETY: Walk the active chain only until the first mismatch.
+                unsafe {
+                    let gp = group.as_ptr();
+                    if (*gp).capacity < limits.min || (*gp).capacity > limits.max {
+                        self.reshape_from(group, limits);
+                        return Ok(());
+                    }
+                    current = (*gp).next;
+                }
             }
-            self.min_block_capacity = limits.min;
-            self.max_block_capacity = limits.max;
+        }
+        self.min_block_capacity = limits.min;
+        self.max_block_capacity = limits.max;
+        Ok(())
+    }
+
+    // Keep staging and its unwind cleanup off the compatible path.
+    // SAFETY: first is the first excluded active group. All reserves fit.
+    #[inline(never)]
+    unsafe fn reshape_from(&mut self, first: NonNull<Group<T, A>>, limits: BlockCapacityLimits) {
+        let mut excluded = (*first.as_ptr()).capacity as usize;
+        let mut current = (*first.as_ptr()).next;
+        while let Some(group) = current {
+            let gp = group.as_ptr();
+            if (*gp).capacity < limits.min || (*gp).capacity > limits.max {
+                excluded += (*gp).capacity as usize;
+            }
+            current = (*gp).next;
         }
 
-        Ok(())
+        // Stage all allocations before unlinking. Even a panicking allocator
+        // clone leaves the live chain intact and under the original limits.
+        let mut staging = Self::new_in(self.allocator.clone());
+        let retained = self.capacity - excluded;
+        staging.reserve_compact(self.len.saturating_sub(retained), limits);
+        // The retained and staged slots together fit every value.
+        // No allocator or user code runs during the ownership transfer.
+        self.capacity = retained + staging.capacity;
+        self.evacuate_groups(first, limits, &mut staging);
+        // Publish the limits before staging drops the retired groups, in
+        // case a group allocator's destructor unwinds.
+        self.min_block_capacity = limits.min;
+        self.max_block_capacity = limits.max;
+    }
+
+    // SAFETY: All reserved groups must fit the limits and together with
+    // surviving groups and staging provide capacity for the entire hive.
+    unsafe fn evacuate_groups(
+        &mut self,
+        first: NonNull<Group<T, A>>,
+        limits: BlockCapacityLimits,
+        staging: &mut Self,
+    ) {
+        staging.capacity = 0;
+        while let Some(group) = staging.reserved_groups {
+            let gp = group.as_ptr();
+            staging.reserved_groups = (*gp).next;
+            (*gp).next = self.reserved_groups;
+            self.reserved_groups = Some(group);
+        }
+
+        // Prepend in reverse order so a complete evacuation preserves order.
+        // Keep the original skipfields intact until every value is moved.
+        let mut current = self.tail;
+        while let Some(group) = current {
+            let gp = group.as_ptr();
+            current = (*gp).prev;
+            if (*gp).capacity < limits.min || (*gp).capacity > limits.max {
+                self.unlink_group(group, true);
+                self.len -= (*gp).active_count as usize;
+                staging.capacity += (*gp).capacity as usize;
+                (*gp).next = staging.reserved_groups;
+                staging.reserved_groups = Some(group);
+                if group == first {
+                    break;
+                }
+            }
+        }
+        self.begin = match self.head {
+            Some(head) => Cursor::at(head, Group::skipfield_at(head, 0) as usize),
+            None => Cursor::null(),
+        };
+
+        let mut retired = staging.reserved_groups;
+        while let Some(group) = retired {
+            let gp = group.as_ptr();
+            let mut cur = Cursor::at(group, Group::skipfield_at(group, 0) as usize);
+            for remaining in (0..(*gp).active_count).rev() {
+                // Disjoint slots. Avoid a T-sized temporary on the stack.
+                self.insert_with_uninit_raw(|slot| {
+                    core::ptr::copy_nonoverlapping(cur.element, slot.as_mut_ptr(), 1);
+                });
+                if remaining != 0 {
+                    cur = cur.advance_forward();
+                }
+            }
+            retired = (*gp).next;
+        }
     }
 
     /// Deallocates all reserved (empty) groups, reducing capacity to the
@@ -2224,6 +2299,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
 
         let limits = self.block_capacity_limits();
+        let mut source_active_capacity = 0;
         let mut group = source.head;
         while let Some(g) = group {
             unsafe {
@@ -2231,6 +2307,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 if (*gp).capacity < limits.min || (*gp).capacity > limits.max {
                     return Err(IncompatibleSplice);
                 }
+                source_active_capacity += (*gp).capacity as usize;
                 group = (*gp).next;
             }
         }
@@ -2242,47 +2319,26 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         unsafe {
             let source_head = source.head.unwrap();
             let source_tail = source.tail.unwrap();
-            let source_begin = source.begin;
-            let source_erasure_groups_head = source.erasure_groups_head;
-            let source_len = source.len;
-            let source_reserved = source.reserved_groups;
-            let source_active_capacity = source.active_capacity();
-
-            source.head = None;
-            source.tail = None;
-            source.begin = Cursor::null();
-            source.reserved_groups = None;
-            source.lookup_hint.set(None);
-
             if self.len == 0 {
                 self.head = Some(source_head);
-                self.tail = Some(source_tail);
-                self.begin = source_begin;
-                self.erasure_groups_head = source_erasure_groups_head;
-                self.len = source_len;
-                self.capacity = self.capacity.saturating_add(source_active_capacity);
+                self.begin = source.begin;
             } else {
                 self.mark_tail_unused_as_erased();
                 let tail = self.tail.unwrap();
                 (*tail.as_ptr()).next = Some(source_head);
                 (*source_head.as_ptr()).prev = Some(tail);
-                self.append_erasures_list(source_erasure_groups_head);
-                self.tail = Some(source_tail);
-                self.len += source_len;
-                self.capacity += source_active_capacity;
             }
-
-            source.len = 0;
-            source.erasure_groups_head = None;
-            source.reserved_groups = source_reserved;
-            source.capacity = 0;
-            let mut reserved = source.reserved_groups;
-            while let Some(group) = reserved {
-                let gp = group.as_ptr();
-                source.capacity += (*gp).capacity as usize;
-                reserved = (*gp).next;
-            }
+            self.append_erasures_list(source);
+            self.tail = Some(source_tail);
+            self.len += source.len;
+            self.capacity += source_active_capacity;
             self.lookup_hint.set(None);
+
+            source.head = None;
+            source.tail = None;
+            source.begin = Cursor::null();
+            source.len = 0;
+            source.capacity -= source_active_capacity;
             source.lookup_hint.set(None);
         }
 
