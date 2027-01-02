@@ -210,6 +210,9 @@ RUSTFLAGS="-Clink-arg=-Wl,--no-rosegment" cargo bench -p hive-benches --bench gu
 
 ## Development
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for branch and commit conventions,
+low-level safety invariants, Miri targets, and benchmark attribution guidelines.
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
