@@ -110,7 +110,7 @@ fn handles_survive_foreign_erase_and_reuse_while_the_owner_can_move() {
 
 #[test]
 fn pinned_destruction_resumes_after_panics() {
-    for operation in ["erase", "clear", "drop"] {
+    for operation in ["erase", "clear", "drop", "retain", "retain_pin_mut"] {
         let drops = Cell::new(0);
         let mut h = PinnedHive::try_new(BlockCapacityLimits::new(3, 3)).unwrap();
         let mut v = h.pinned_access();
@@ -131,6 +131,37 @@ fn pinned_destruction_resumes_after_panics() {
         }
         drop(handles);
         match operation {
+            "retain" | "retain_pin_mut" => {
+                // Keep the first value, then unwind in the second group when
+                // dropping 4. No later slot should reach the predicate.
+                let mut visits = Vec::new();
+                let mut keep = |v: &Tracked<'_>| {
+                    visits.push(v.value.get());
+                    v.value.get() == 0
+                };
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    if operation == "retain" {
+                        h.retain(&mut keep);
+                    } else {
+                        h.retain_pin_mut(|p| {
+                            p.as_ref().check();
+                            keep(p.as_ref().get_ref())
+                        });
+                    }
+                }));
+                assert!(outcome.is_err());
+                assert_eq!(visits, [0, 1, 2, 3, 4]);
+                assert_eq!(drops.get(), 4);
+                assert_eq!(h.len(), 6);
+                assert!(h
+                    .iter_pin()
+                    .map(|p| {
+                        p.check();
+                        p.value.get()
+                    })
+                    .eq([0, 5, 6, 7, 8, 9]));
+                drop(h);
+            }
             "clear" => {
                 assert!(catch_unwind(AssertUnwindSafe(|| h.clear())).is_err());
                 assert_eq!(h.len(), 5);
