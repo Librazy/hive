@@ -760,6 +760,29 @@ fn panicking_group_allocation_keeps_completed_reserve() {
     assert_eq!(allocator.blocks.load(Ordering::SeqCst), 1);
     assert_eq!(hive.capacity(), 3);
     hive.extend(0..3);
+
+    // A failed reshape must not detach the only live group.
+    let first = hive.iter().next().unwrap() as *const _;
+    let limits = BlockCapacityLimits::new(4, 4);
+    assert!(catch_unwind(AssertUnwindSafe(|| hive.reshape(limits))).is_err());
+    assert_eq!(hive.block_capacity_limits(), BlockCapacityLimits::new(3, 3));
+    assert_eq!(hive.capacity(), 3);
+    assert_eq!(hive.get_raw(first), Some(&0));
     assert!(hive.into_iter().eq(0..3));
+    assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn reshape_commits_before_retired_allocator_panics() {
+    let allocator = counting_allocator();
+    let mut h = Hive::try_new_in(allocator.clone(), BlockCapacityLimits::new(3, 3)).unwrap();
+    h.extend(0..9);
+    let limits = BlockCapacityLimits::new(4, 4);
+    allocator.panic_on_drop.store(true, Ordering::SeqCst);
+    assert!(catch_unwind(AssertUnwindSafe(|| h.reshape(limits))).is_err());
+    assert_eq!(h.block_capacity_limits(), limits);
+    h.insert(9);
+    assert!(h.iter().copied().eq(0..10));
+    drop(h);
     assert_eq!(allocator.blocks.load(Ordering::SeqCst), 0);
 }

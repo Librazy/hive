@@ -1,5 +1,20 @@
 use hive::{BlockCapacityLimits, Hive};
 
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn default_minimum_preserves_u32_growth() {
+    assert_eq!(Hive::<u32>::block_capacity_default_limits().min, 68);
+}
+
+#[test]
+fn default_hive_accepts_eight_slot_groups_for_32_byte_values() {
+    let mut destination = Hive::<[u8; 32]>::new();
+    let mut source = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
+    let ptr = source.insert_raw([42; 32]);
+    destination.splice(&mut source).unwrap();
+    assert_eq!(destination.get_raw(ptr), Some(&[42; 32]));
+}
+
 #[test]
 fn default_blocks_scale_down_for_large_slots() {
     assert_eq!(Hive::<u64>::block_capacity_default_limits().max, 8192);

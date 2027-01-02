@@ -59,7 +59,7 @@ pub mod study_work {
         instrument_layout(edit)
         return
     if variant == "blocks":
-        instrument_blocks(edit)
+        instrument_blocks(edit, (root / "src/hive.rs").read_text(encoding="utf-8"))
     else:
         if variant == "baseline":
             instrument_baseline(edit, (root / "src/hive.rs").read_text(encoding="utf-8"))
@@ -90,13 +90,31 @@ BLOCK_COUNTERS = ("values_moved", "bytes_moved", "reshape_checks", "source_check
                   "source_capacity_visits", "source_reserved_visits", "dest_erasure_visits")
 
 
-def instrument_blocks(edit):
+def instrument_blocks(edit, source):
     path = "src/hive.rs"
+    selective = "unsafe fn evacuate_groups(" in source
+    if selective == ("fn groups_fit_limits(" in source):
+        raise ValueError("unknown reshape implementation")
     site = "core::ptr::copy_nonoverlapping(cur.element, slot.as_mut_ptr(), 1);"
     edit(path, site, site + """
                     crate::study_work::count(0);
-                    crate::study_work::add(1, core::mem::size_of::<T>());""")
-    check = "if (*gp).capacity < limits.min || (*gp).capacity > limits.max {\n                    "
+                    crate::study_work::add(1, core::mem::size_of::<T>());""", 2 if selective else 1)
+    check = "if (*gp).capacity < limits.min || (*gp).capacity > limits.max {"
+    if selective:
+        # Count both classification and unlink checks. Capacity is summed
+        # during validation, so only a separate walk costs extra visits.
+        for counter, suffix in [(2, "\n                        self.reshape_from(group, limits);"),
+                                (2, "\n                excluded +="),
+                                (2, "\n                self.unlink_group(group, true);"),
+                                (3, "\n                    return Err(IncompatibleSplice);")]:
+            site = check + suffix
+            edit(path, site, f"crate::study_work::count({counter}); " + site)
+        for site in ("source_active_capacity += (*gp).capacity as usize;",
+                     "source.capacity -= source_active_capacity;",
+                     "self.erasure_groups_tail = source.erasure_groups_tail.take();"):
+            edit(path, site, site)
+        return
+    check += "\n                    "
     # Count the first destination node too, even for a one-node list.
     for counter, site in [(2, check + "return false;"),
                           (3, check + "return Err(IncompatibleSplice);"),

@@ -97,8 +97,6 @@ class ComparisonTests(unittest.TestCase):
             work = study.count_work(root, "blocks", "dev", rows)
             self.assertEqual(sha256(Path(binary)), metadata["executables"]["blocks"]["sha256"])
         self.assertEqual(len(rows), 28)
-        # Check the current implementation independently of the hooks. Update
-        # these expectations together with the counters when landing #48.
         for name, row in rows.items():
             self.assertEqual(row["items"], row["live_after"], name)
             self.assertEqual(row["scratch_bytes"], 0, name)
@@ -112,10 +110,13 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(row["items"], live, name)
                 self.assertEqual(row["live_incompatible"], bad * per_group - missing if bad else 0, name)
                 self.assertEqual(row["capacity_before"], 8192, name)
-                self.assertEqual(row["capacity_after"], live if bad else 8192, name)
-                self.assertEqual(row["hive_allocs"] > 0, bool(bad), name)
-                moved = live if bad else 0
-                expected = [moved, 8 * moved, 1 if bad else 64, 0, 0, 0, 0]
+                retained = (64 - bad) * 128
+                missing_slots = max(0, live - retained)
+                allocations = (missing_slots + 159) // 160
+                self.assertEqual(row["capacity_after"], retained + max(missing_slots, allocations * 96), name)
+                self.assertEqual((row["hive_allocs"], row["hive_frees"]), (allocations, bad), name)
+                moved = row["live_incompatible"]
+                expected = [moved, 8 * moved, 128 if bad else 64, 0, 0, 0, 0]
             else:
                 _, pattern, g, s, r = name.split("_")
                 groups, per_source, spare = (int(v[1:]) for v in (g, s, r))
@@ -125,13 +126,12 @@ class ComparisonTests(unittest.TestCase):
                 self.assertEqual(row["source_retained"], 8 * spare * calls, name)
                 self.assertEqual(row["capacity_after"], 8 * groups, name)
                 self.assertEqual(row["hive_allocs"] + row["hive_frees"], 0, name)
-                visits = per_source * calls * (calls - 1) // 2 if pattern == "holes" else 0
-                expected = [0, 0, 0, groups, groups, spare * calls, visits]
+                expected = [0, 0, 0, groups, 0, 0, 0]
             self.assertEqual(list(work[name].values()), expected, name)
         lines = study.tables(dict(study="blocks", allocations=dict(base=rows, candidate=rows),
                                   work=dict(base=work, candidate=work), summary={"splice_holes_g8192_s1_r2": {}}))
         self.assertIn("Destination erasure visits", "\n".join(lines))
-        self.assertIn("33550336 → 33550336", lines[-1])
+        self.assertTrue(lines[-1].endswith("8192 → 8192 | 0 → 0 | 0 → 0 | 0 → 0 |"))
 
     def test_block_work_rejects_changed_allocation_rows(self):
         result = subprocess.CompletedProcess([], 0, "case,hive_allocs\nexample,2\n", "hive-work [0,0,0,0,0,0,0]\n")
