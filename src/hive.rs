@@ -1657,6 +1657,7 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
         }
     }
 
+    #[inline]
     unsafe fn finish_erase(&mut self, group: NonNull<Group<T, A>>, index: u16) {
         let gp = group.as_ptr();
         self.len -= 1;
@@ -1910,6 +1911,12 @@ impl<T, A: Allocator + Clone> Rejected<'_, T, A> {
     unsafe fn commit(&mut self) {
         let first = self.first;
         let count = core::mem::take(&mut self.count);
+        // Alternating rejections commit once per pair. Skip the general run
+        // logic, but leave retirement of the last live slot to the group path.
+        if count == 1 && (*self.group.as_ptr()).active_count > 1 {
+            self.hive.finish_erase(self.group, first);
+            return;
+        }
         Commit { hive: self.hive }.run(self.group, self.dense, first, count);
     }
 }
@@ -2706,14 +2713,21 @@ mod tests {
 
     #[test]
     fn retain_advances_hint_when_it_empties_a_middle_group() {
-        let mut hive = Hive::<u8>::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
-        hive.extend(0..12);
-        let tail = hive.tail.unwrap();
-        // Filtering no longer performs the lookup that used to seed this hint.
-        hive.lookup_hint.set(unsafe { tail.as_ref().prev });
-        hive.retain(|x| !(4..8).contains(x));
-        assert_eq!(hive.lookup_hint.get(), Some(tail));
-        assert!(hive.iter().copied().eq([0, 1, 2, 3, 8, 9, 10, 11]));
+        for singleton in [false, true] {
+            let mut hive = Hive::<u8>::try_new(BlockCapacityLimits::new(4, 4)).unwrap();
+            hive.extend(0..12);
+            if singleton {
+                // Leave only slot zero. Scalar erasure would prefer the previous
+                // group here, but filtering always advances toward the tail.
+                hive.retain(|x| !(5..8).contains(x));
+            }
+            let tail = hive.tail.unwrap();
+            // SAFETY: The third group is live and still follows the second.
+            hive.lookup_hint.set(unsafe { tail.as_ref().prev });
+            hive.retain(|x| !(4..8).contains(x));
+            assert_eq!(hive.lookup_hint.get(), Some(tail));
+            assert!(hive.iter().copied().eq([0, 1, 2, 3, 8, 9, 10, 11]));
+        }
     }
 
     #[test]
