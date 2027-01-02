@@ -1,6 +1,8 @@
 """Run with python3 -B benches/test_compare.py."""
 
 from functools import partial
+import csv
+import hashlib
 import io
 import json
 import os
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 import study
 from compare import (Compiler, build_environment, build_outputs, cargo_messages, common_build,
@@ -878,6 +881,124 @@ class ComparisonTests(unittest.TestCase):
             (folder / "read.out").write_text(
                 "events: Ir Dr Dw Bc Bi\ntotals: 64 32 16 8 0\n", encoding="utf-8")
             self.assertEqual(read_profiles(folder, cases)["read"]["instructions"], 8)
+
+    def test_published_baseline_artifacts_and_invariants(self):
+        results = study.ROOT / "benches/results"
+        index = (results / "README.md").read_text(encoding="utf-8")
+        expected = {
+            "69": (255, "2d55fb495a66241629c10f9951742e6778edbf6b8c7c624006c72ab76ed82167"),
+            "39-46": (427, "de65ae5b4f87d89dd4451222cb9394c82af94ff7654d2e9305701832e25b9662"),
+            "45": (198, "d20b3095e5e63b8e53452fdf1ced82bb821021c42da86db0965802cace11a54f"),
+            "47": (120, "4957a450f4d3df900603cb2268a28fca9ba43d570a35ce00f8a3a2974090c8a4"),
+            "48": (28, "822fd2cd9049fa1bc6e06995267af8b263adce3785f15ec865ab6ea5401d90c8"),
+        }
+        tables = {}
+        for folder, (count, digest_hex) in expected.items():
+            readme = (results / folder / "README.md").read_text(encoding="utf-8")
+            self.assertIn(digest_hex, readme, folder)
+            self.assertIn(digest_hex, index, folder)
+            with (results / folder / "counts.csv").open(encoding="utf-8") as handle:
+                rows = {row["case"]: row for row in csv.DictReader(handle)}
+            self.assertEqual(len(rows), count, folder)
+            tables[folder] = rows
+            with (results / folder / "rounds.csv").open(encoding="utf-8") as handle:
+                rounds = list(csv.DictReader(handle))
+            self.assertGreater(len(rounds), 0, folder)
+            for row in rounds:
+                self.assertIn(row["case"], rows if folder != "45" or not row["case"].endswith(("_w1", "_w2", "_w4"))
+                              else {row["case"]}, folder)
+                for column in ("base_ns", "candidate_ns") + (() if folder == "69" else ("control_ns",)):
+                    self.assertGreater(float(row[column]), 0.0, (folder, row["case"], column))
+
+        # Shared scanner/initial cases in 69 must agree identically with 39-46.
+        shared_cols = ("items", "operations", "setup_live", "hive_allocs", "hive_frees", "hive_bytes",
+                       "scratch_allocs", "scratch_bytes", "scratch_peak", "payload_peak", "peak_live",
+                       "capacity_after", "live_after")
+        for name, row69 in tables["69"].items():
+            row39 = tables["39-46"][name]
+            for col in shared_cols:
+                self.assertEqual(int(row69[col]), int(row39[col]), (name, col))
+            self.assertEqual(int(row69["A_group_checks"]), int(row39["group_checks"]), name)
+            self.assertEqual(int(row69["A_drops"]), int(row39["drops"]), name)
+
+        # Spot-check pre-optimization scaling laws recorded in the baseline CSVs.
+        self.assertEqual(int(tables["39-46"]["erase_raw_firstreverse_u32_g8192_k4"]["group_checks"]),
+                         8192 * 8193 // 2 + 8191)
+        self.assertEqual(int(tables["39-46"]["filter_retain_all_u32_n1000000"]["scratch_peak"]), 8388608)
+        self.assertEqual(int(tables["45"]["pool_plain_reverse_g512_k4"]["group_checks"]),
+                         2048 + 512 * 511 // 2)
+        for name, row in tables["47"].items():
+            self.assertEqual(float(row["allocs_per_group"]), 2.0, name)
+            self.assertEqual(int(row["seed"]), 5374055, name)
+        self.assertEqual(int(tables["48"]["splice_holes_g8192_s1_r2"]["dest_erasure_visits"]),
+                         8192 * 8191 // 2)
+
+    def test_pinned_harness_digests_reproduce_when_history_present(self):
+        pinned = [
+            ("f0335e4730be71ac10dda104a2e54f400a56432b", "benches/results/69/measured-harness.patch",
+             "2d55fb495a66241629c10f9951742e6778edbf6b8c7c624006c72ab76ed82167"),
+            ("e6254255f347036c27970cd87a96795e0f031367", None,
+             "d20b3095e5e63b8e53452fdf1ced82bb821021c42da86db0965802cace11a54f"),
+            ("a01c107598c2b412ed1da4585608c8eec86a3ac9", None,
+             "4957a450f4d3df900603cb2268a28fca9ba43d570a35ce00f8a3a2974090c8a4"),
+            ("7d3d2b2f5d258a2d0522481f2f33fb533e89f70c", None,
+             "822fd2cd9049fa1bc6e06995267af8b263adce3785f15ec865ab6ea5401d90c8"),
+            ("3191d8422f5e5a369168e78462c92578c8dd3934", None,
+             "de65ae5b4f87d89dd4451222cb9394c82af94ff7654d2e9305701832e25b9662"),
+        ]
+        for rev, _, _ in pinned:
+            check = subprocess.run(["git", "cat-file", "-e", rev + "^{commit}"],
+                                   cwd=study.ROOT, capture_output=True)
+            if check.returncode != 0:
+                self.skipTest(f"shallow clone missing baseline commit {rev[:7]}")
+        script = (
+            "import hashlib, sys; sys.path.insert(0, 'benches'); import compare; "
+            "files = compare.harness(); h = hashlib.sha256(); "
+            "[h.update(n.encode() + b'\\0' + hashlib.sha256(c).digest()) for n, c in files.items()]; "
+            "print(h.hexdigest())"
+        )
+        for rev, patch_path, expected in pinned:
+            with self.subTest(rev=rev[:7]), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                archive = subprocess.check_output(
+                    ["git", "-c", "core.autocrlf=false", "archive", "--format=zip", rev], cwd=study.ROOT)
+                with zipfile.ZipFile(io.BytesIO(archive)) as tree:
+                    tree.extractall(root)
+                if patch_path:
+                    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index", "-"],
+                                   input=(root / patch_path).read_bytes(), cwd=root, check=True)
+                actual = output(sys.executable, "-B", "-c", script, cwd=root)
+                self.assertEqual(actual, expected)
+
+    def test_dual_revision_work_hooks_cover_baseline_and_current_sources(self):
+        files = harness()
+        revs = ["HEAD"]
+        if subprocess.run(["git", "cat-file", "-e", study.REFERENCE + "^{commit}"],
+                          cwd=study.ROOT, capture_output=True).returncode == 0:
+            revs.append(study.REFERENCE)
+        has_scanner = all(
+            subprocess.run(["git", "cat-file", "-e", r + "^{commit}"],
+                           cwd=study.ROOT, capture_output=True).returncode == 0
+            for r in (study.SCANNER, study.SCANNER + "^")
+        )
+        for rev in revs:
+            variants = ["baseline", "pool", "layout", "blocks"]
+            if rev == study.REFERENCE:
+                variants.append("A")
+                if has_scanner:
+                    variants.extend(["B", "C"])
+            for variant in variants:
+                with self.subTest(rev=rev[:7], variant=variant), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    extract_sources(root, rev)
+                    for name, data in files.items():
+                        dest = root / name
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(data)
+                    if variant in ("A", "B", "C"):
+                        study.apply_variant(root, study.REFERENCE, variant)
+                    study.instrument(root, variant)
+                    self.assertIn("pub mod study_work", (root / "src/lib.rs").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
