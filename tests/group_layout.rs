@@ -117,3 +117,28 @@ fn over_aligned_zero_sized_elements_keep_distinct_addresses() {
         assert!(slots[i].is_aligned());
     }
 }
+
+#[test]
+fn aligned_payloads_survive_holes_reuse_and_reservation() {
+    #[repr(align(64))]
+    struct Aligned(u32);
+
+    // Each group needs padding between its nine u16 entries and slot zero.
+    let mut hive = Hive::try_new(BlockCapacityLimits::new(8, 8)).unwrap();
+    hive.reserve(16);
+    let slots: Vec<_> = (0..16).map(|i| hive.insert_raw(Aligned(i))).collect();
+    assert!(slots.iter().all(|p| p.is_aligned()));
+    hive.retain(|v| v.0 % 2 == 0);
+    for i in 0..8 {
+        let p = hive.insert_raw(Aligned(16 + i));
+        assert!(p.is_aligned());
+        assert!(slots.iter().skip(1).step_by(2).any(|&old| old == p));
+    }
+    for i in (0..16).step_by(2) {
+        assert_eq!(hive.get_raw(slots[i]).unwrap().0, i as u32);
+    }
+    hive.clear();
+    hive.extend((0..16).map(Aligned));
+    assert_eq!(hive.capacity(), 16);
+    assert!(hive.into_iter().map(|v| v.0).eq(0..16));
+}
