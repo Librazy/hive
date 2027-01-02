@@ -1836,7 +1836,13 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                 let gp = group.as_ptr();
                 current = (*gp).next;
                 let count = (*gp).active_count;
+                if count == 0 {
+                    continue;
+                }
                 let dense = count == (*gp).constructed;
+                // Capacity and the slot base stay fixed through the last visit.
+                // Skipfield entries can change when a rejected run is committed.
+                let elements = Group::elements_base(group);
                 let mut rejected = Rejected {
                     hive: self,
                     group,
@@ -1845,7 +1851,9 @@ impl<T, A: Allocator + Clone> Hive<T, A> {
                     count: 0,
                 };
                 let mut visit = |index| {
-                    let ptr = Group::element_ptr(group, index);
+                    let ptr = elements
+                        .add(usize::from(index) * Group::<T, A>::SLOT_SIZE)
+                        .cast::<T>();
                     if keep(ptr) {
                         if rejected.count != 0 {
                             rejected.commit();
@@ -1898,10 +1906,24 @@ impl<T, A: Allocator + Clone> Drop for Rejected<'_, T, A> {
 }
 
 impl<T, A: Allocator + Clone> Rejected<'_, T, A> {
-    // The next count live slots starting at first have been destroyed.
+    #[inline]
     unsafe fn commit(&mut self) {
-        let group = self.group;
-        let mut remaining = core::mem::take(&mut self.count);
+        let first = self.first;
+        let count = core::mem::take(&mut self.count);
+        Commit { hive: self.hive }.run(self.group, self.dense, first, count);
+    }
+}
+
+struct Commit<'a, T, A: Allocator + Clone> {
+    hive: &'a mut Hive<T, A>,
+}
+
+impl<T, A: Allocator + Clone> Commit<'_, T, A> {
+    // The next remaining live slots starting at first have been destroyed.
+    // Pass the run by value so the hot loop can keep first and count in
+    // registers without spilling the guard across this out-of-line call.
+    #[inline(never)]
+    unsafe fn run(self, group: NonNull<Group<T, A>>, dense: bool, first: u16, mut remaining: u16) {
         if remaining == (*group.as_ptr()).active_count {
             // Preserve the original counts for Group::reset.
             self.hive.len -= usize::from(remaining);
@@ -1909,14 +1931,14 @@ impl<T, A: Allocator + Clone> Rejected<'_, T, A> {
             return;
         }
 
-        let mut index = self.first;
+        let mut index = first;
         loop {
             // Dense on entry means no old holes in the uncommitted suffix.
             // Otherwise split at each hole, saving its length before erasure
             // merges it into the free list.
             let mut len = remaining;
             let mut gap = 0;
-            if !self.dense {
+            if !dense {
                 len = 1;
                 while len < remaining {
                     gap = Group::skipfield_at(group, usize::from(index + len));
